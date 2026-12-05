@@ -16,8 +16,10 @@ test('ESM ve CommonJS girişleri aynı sınıfı verir', () => {
     assert.equal(out, 'true function');
 });
 
-test('@voxnup/bot/discord şimdilik "yakında" hatası verir', () => {
-    assert.throws(() => require('@voxnup/bot/discord'), (e) => e.code === 'VOXNUP_NOT_IMPLEMENTED' && /yakında/.test(e.message));
+test('@voxnup/bot/discord paket adıyla yüklenir (discord.js uyumluluk modülü)', () => {
+    const D = require('@voxnup/bot/discord');
+    assert.equal(typeof D.Client, 'function');
+    assert.equal(D.version, '14.22.1');
 });
 
 test('voxnup-bot: Bot Manager biçimindeki dosya değişmeden çalışır', async () => {
