@@ -212,11 +212,17 @@ export interface VoxVoiceState {
     volume: number;
 }
 
-/** Ses gönderme. Not: bu sürümde Node ses sürücüsü yok; join "yakında" hatasıyla reddeder. */
+/**
+ * Ses gönderme (bot başına bir oda). Node'da werift + Opus ile; ses paketleri optionalDependencies
+ * (kurulu değilse join, kurulacak paketleri söyleyen bir hatayla reddeder).
+ */
 export interface VoxVoice {
     join(roomKey: string, timeoutMs?: number): Promise<{ roomKey: string; canSpeak: boolean }>;
     leave(): boolean;
-    /** source: http(s) adresi ya da dosya (assetsDir'e göre göreli). Promise çalma başlayınca çözülür. */
+    /**
+     * source: http(s) adresi (internet radyosu dahil) ya da dosya (assetsDir altında). MP3, Ogg Vorbis, WAV
+     * yerleşik; diğerleri ffmpeg kuruluysa. Promise çalma başlayınca çözülür; bitince onVoiceEnd.
+     */
     play(source: string, options?: { volume?: number; loop?: boolean; timeoutMs?: number }): Promise<{ source: string }>;
     stop(): boolean;
     pause(): boolean;
@@ -227,6 +233,19 @@ export interface VoxVoice {
     readonly connected: boolean;
     readonly roomKey: string | null;
     readonly playing: boolean;
+}
+
+export interface VoxVoiceOptions {
+    /** ICE için STUN sunucuları. Varsayılan ['stun:stun.l.google.com:19302'] */
+    stunServers?: string[];
+    /** ffmpeg yolu (MP3/Ogg/WAV dışı biçimler için). Yoksa VOXNUP_FFMPEG, sonra PATH */
+    ffmpegPath?: string;
+    /** Adreslerde yerel ağ engeli. Varsayılan fetch.blockPrivateNetworks (true) */
+    blockPrivateNetworks?: boolean;
+    /** Dosyalar assetsDir dışına çıkamaz. Varsayılan true */
+    sandbox?: boolean;
+    /** Özel ses sürücüsü fabrikası (docs/INTERNALS.md) */
+    driver?: (ctx: any) => any;
 }
 
 export type VoxLogLevel = 'trace' | 'info' | 'warn' | 'error';
@@ -270,8 +289,8 @@ export interface VoxBotOptions {
     reconnect?: { initialDelayMs?: number; maxDelayMs?: number };
     /** bot.fetch kuralları (varsayılan 15 sn, 2048 KB, yerel ağ kapalı) */
     fetch?: { timeoutSeconds?: number; maxResponseKb?: number; blockPrivateNetworks?: boolean };
-    /** Ses sürücüsü seçenekleri; driver: özel sürücü fabrikası (docs/INTERNALS.md) */
-    voice?: { driver?: (ctx: any) => any; [key: string]: any };
+    /** Bot sesi seçenekleri */
+    voice?: VoxVoiceOptions;
     /** SIGINT/SIGTERM'de botları düzgün kapat (varsayılan true) */
     handleSignals?: boolean;
     /** Komut ayrıştırmada kullanılan bot adı (/<ad>:komut). Varsayılan this.name. */

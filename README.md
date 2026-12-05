@@ -4,7 +4,7 @@ Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'd
 çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
 sunucun ve araçların.
 
-> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı. Bot sesi ve `@voxnup/bot/discord` yakında.
+> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı. `@voxnup/bot/discord` yakında.
 
 [English](#english) aşağıda.
 
@@ -14,7 +14,7 @@ sunucun ve araçların.
 npm install @voxnup/bot
 ```
 
-Node 18 ya da üstü gerekir. Tek bağımlılık `ws`.
+Node 18 ya da üstü gerekir. Zorunlu tek bağımlılık `ws`; bot sesi paketleri isteğe bağlı (aşağıda "Bot sesi").
 
 ## Hızlı başlangıç
 
@@ -94,6 +94,7 @@ Kurucuya ya da `login()`'e verilir. Hepsi isteğe bağlı.
 | `rateLimit` | 5 sn'de 5 mesaj, sıra 50 | `{ messagesPerWindow, windowSeconds, maxQueuedMessages }` |
 | `reconnect` | 1 sn → 30 sn | `{ initialDelayMs, maxDelayMs }` |
 | `fetch` | 15 sn, 2048 KB, yerel ağ kapalı | `{ timeoutSeconds, maxResponseKb, blockPrivateNetworks }` |
+| `voice` | | Bot sesi: `{ stunServers, ffmpegPath, blockPrivateNetworks, sandbox, driver }` (aşağıda) |
 | `handleSignals` | `true` | Ctrl+C / SIGTERM'de botları düzgün kapatır |
 | `slashSync`, `autoDefer` | | SDK'daki anlamıyla |
 
@@ -175,8 +176,42 @@ Farklar:
 | Kimlik | `bots/<ad>.json` ya da `VOXNUP_<AD>_BOT_TOKEN` | `login()`, `VOXNUP_API_KEY` / `VOXNUP_TOKEN` ya da `--config` |
 | `setAvatar('x.png')` | Yalnız `bots/` klasörü | `assetsDir`'e göre (varsayılan çalışma klasörü; `voxnup-bot`'ta bot dosyasının klasörü) |
 | Hafıza | `states/<bot>/` | `<stateDir>/<bot>/`, aynı biçim |
-| Bot sesi (`this.voice`) | Var | Yakında. Şimdilik `voice.join` "yakında" hatasıyla reddeder |
+| Bot sesi (`this.voice`) | Var | Var, aynı API (werift + Opus; ses paketleri isteğe bağlı) |
 | v1 botları (`class voxbot`, VoxBot'u kalıtmayan) | Çalışır | Desteklenmez; `extends VoxBot` gerekir |
+
+## Bot sesi
+
+Bot bir ses odasına katılıp dosya ya da internet radyosu çalabilir. API Bot Manager'la aynı:
+
+```js
+const { roomKey, canSpeak } = await bot.voice.join(odaAnahtari); // yetki yoksa / oda doluysa reddeder
+await bot.voice.play('https://ornek-radyo.com/canli.mp3', { volume: 0.8 }); // çalma başlayınca çözülür
+bot.voice.pause(); bot.voice.resume(); bot.voice.setVolume(1.5); bot.voice.stop();
+bot.voice.state;  // { roomKey, connected, joining, canSpeak, playing, paused, source, volume }
+bot.voice.leave();
+bot.on('voiceEnd', ({ reason }) => {}); // ayrıca voiceReady, voiceFailed, voiceStart, voiceLeave, voiceSpeakChanged
+```
+
+- **Kaynaklar:** http(s) adresi (bitmeyen radyo akışları ve yönlendirmeler dahil) ya da dosya.
+  MP3, Ogg Vorbis ve WAV yerleşik; diğer biçimler (AAC, M4A, FLAC, Opus...) `ffmpeg` PATH'teyse
+  (ya da `VOXNUP_FFMPEG` / `voice.ffmpegPath`). HLS (`.m3u8`) ve çalma listesi dosyaları (`.m3u`, `.pls`) desteklenmez.
+- **Dosyalar** `assetsDir`'e göre çözülür ve dışına çıkamaz (`..`, başka yere giden mutlak yol, dışarı bakan
+  bağlantı reddedilir). Kapatmak için `voice: { sandbox: false }`.
+- **Adresler** `this.fetch` ile aynı kurala uyar: yerel ağ (localhost, 10.x, 192.168.x...) kapalı
+  (`fetch.blockPrivateNetworks` ya da `voice.blockPrivateNetworks`).
+- Ses 48 kHz mono Opus, 20 ms çerçeve, sunucunun verdiği bit hızında (varsayılan 96 kbps). Çalarken
+  web/mobilde "konuşuyor" göstergesi yanar ve bot AFK sayılmaz. Sahne odasında konuşma izni yoksa yalnız dinleyici
+  olarak katılır (`canSpeak: false`); sahneye alınınca yayın kendiliğinden başlar. Taşınırsa hedef odaya kendisi geçer.
+- Bağlantı: VoxMan'a sıradan bir WebRTC yayıncısı gibi (STUN `stun:stun.l.google.com:19302`, değiştirmek için
+  `voice.stunServers`). Dışarıya UDP gerekir; TURN yok.
+
+**Paketler.** Ses saf JS/WASM paketleriyle çalışır, derleme aracı gerekmez: `werift` (WebRTC), `opusscript`
+(Opus), `mpg123-decoder` (MP3), `@wasm-audio-decoders/ogg-vorbis` (Ogg). `optionalDependencies` olarak
+gelirler: `npm install @voxnup/bot` kurar, ama yalnız `voice.join`/`play` çağrılınca yüklenirler (sesi kullanmayan
+botun açılışı yavaşlamaz). Disk alanı (~35 MB) istemiyorsanız `npm install @voxnup/bot --omit=optional`;
+o zaman `voice.join` hangi paketlerin kurulacağını söyleyen bir hatayla reddeder.
+
+Örnek: `examples/radyo.js` (`!radyo <adres>`, `!dur`, `!ses 0.5`, `!çık`).
 
 ## discord.js uyumu
 
@@ -222,6 +257,10 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
 - Built in: reconnect with backoff and re-login, client-side rate limit (5 msgs / 5 s, queued),
   JSON-file state (`stateDir`), `this.fetch` that blocks private networks, graceful SIGINT/SIGTERM shutdown.
 - Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
-- Not yet available: bot voice in Node and the `@voxnup/bot/discord` discord.js compatibility layer.
+- Bot voice: `await bot.voice.join(roomKey)`, `bot.voice.play(urlOrFile, { volume, loop })`, pause/resume/stop/setVolume/leave.
+  MP3, Ogg Vorbis and WAV built in (pure JS/WASM optional dependencies: werift, opusscript, mpg123-decoder,
+  ogg-vorbis; skip them with `--omit=optional`), other formats through ffmpeg if installed. Files are confined to
+  `assetsDir`; URLs follow the same private-network rule as `this.fetch`.
+- Not yet available: the `@voxnup/bot/discord` discord.js compatibility layer.
 
 Typings are bundled (`types/index.d.ts`). License: MIT.
