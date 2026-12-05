@@ -45,5 +45,11 @@
   },
   "dependencies": {
     "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "@wasm-audio-decoders/ogg-vorbis": "^0.1.20",
+    "mpg123-decoder": "^1.0.3",
+    "opusscript": "^0.1.1",
+    "werift": "^0.29.3"
   }
 }
