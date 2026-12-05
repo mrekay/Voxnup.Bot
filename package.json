@@ -3,9 +3,27 @@
   "version": "1.0.0-beta.0",
   "description": "Voxnup botlarını Node.js ile yazmak için resmi kütüphane (komutlar, slash komutları, embed'ler, kalıcı hafıza).",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrekay/Voxnup.Bot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mrekay/Voxnup.Bot/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  },
   "author": "Voxnup",
   "homepage": "https://developer.voxnup.com",
-  "keywords": ["voxnup", "bot", "chat", "voice", "slash-commands", "sdk"],
+  "keywords": [
+    "voxnup",
+    "bot",
+    "chat",
+    "voice",
+    "slash-commands",
+    "sdk"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.mjs",
   "types": "./types/index.d.ts",
