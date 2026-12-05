@@ -19,7 +19,7 @@ lib/host.js          NodeHost: BotRuntime.cs karşılığı
    ├─ lib/state-store.js      JSON dosya hafızası (StateStore)
    ├─ lib/net/fetch.js, http.js  bot.fetch, yerel ağ engeli (HttpManager)
    ├─ lib/avatar.js           avatar kaynağı → bayt
-   └─ lib/voice/              ses sürücüsü (şimdilik boş sürücü)
+   └─ lib/voice/              ses sürücüsü (webrtc.js: werift + Opus; BotVoiceSession)
 ```
 
 ## Ortak çekirdek nasıl çalışır
@@ -117,14 +117,48 @@ host.cookieHeader  // oturum çerezi (REST için)
 
 ## Ses sürücüsü (bot sesi, werift + Opus)
 
-SDK'nın `this.voice` API'si (join/play/stop/pause/resume/setVolume/state) değişmez; yalnız host tarafındaki
-sürücü yazılacak. Şimdilik `lib/voice/index.js` boş bir sürücü verir (`state` çalışır, `join`/`play`
-"yakında" hatası döner).
+SDK'nın `this.voice` API'si (join/play/stop/pause/resume/setVolume/state) iki host'ta aynıdır; Node'daki
+sürücü `lib/voice/webrtc.js` (Bot Manager `BotVoiceSession.cs` karşılığı). Dosyalar:
 
-**Takma:** `lib/voice/webrtc.js` dosyası `createVoiceDriver` dışa aktarırsa kendiliğinden kullanılır.
+| Dosya | İş | C# karşılığı |
+|---|---|---|
+| `webrtc.js` | `createVoiceDriver`: komutlar, sunucu olayları, katılım/ayrılma durumu (nesil sayacıyla eski bağlantının geç olayları ayıklanır) | `BotVoiceSession` |
+| `voxman.js` | `VoxManClient` (VoxMan WS sinyalleşmesi, 25 sn keepalive), `VoxManPublisher` (werift yayıncı, RTP, veri kanalı) | `JanusClient`, `VoxManPublisher` |
+| `player.js` | `VoicePlayer` (çözücü döngüsü + 20 ms gönderici), `OpusFrameEncoder` | `VoicePlayer`, `OpusFrameEncoder` |
+| `format.js` | `Resampler`, `PcmFramer`, `FramePacer`, sabitler (bağımlılıksız) | `AudioPipeline.cs` |
+| `sources.js` | `openSource` (dosya/HTTP akışı → mono PCM), `WavDecoder`, kum havuzu, ffmpeg | `AudioSources.cs` |
+| `deps.js` | ses paketlerinin tembel yüklenmesi, kurulum ipucu | — |
+| `index.js` | sürücü seçimi (`voice.driver` > `webrtc.js` > boş sürücü) | — |
+
+**Bağımlılık kararı:** `werift` (WebRTC, saf TS), `opusscript` (libopus WASM), `mpg123-decoder` ve
+`@wasm-audio-decoders/ogg-vorbis` (WASM, yalnız ESM → dinamik `import()`). Hepsi `optionalDependencies`:
+`npm install` varsayılan olarak kurar (~35 MB; çoğu werift + onun `mediabunny` bağımlılığı), derleme aracı
+gerekmez, platform farkı yok. Yalnız `voice.join` (werift + opusscript) ve `play` (çözücüler) anında `require`
+edilirler; `npm install --omit=optional` ile kurulmamışlarsa `join` kurulacak paketleri söyleyen
+`{ok:false, error}` döner, kütüphanenin geri kalanı etkilenmez.
+
+**Zamanlama:** Node tek iş parçacığı; gönderici `setTimeout` ile mutlak çizelgeye göre uyanır
+(`FramePacer`: start + n·20 ms; geç uyanınca vadesi gelen çerçeveler hemen gider, 200 ms'den çok
+geride kalınırsa çizelge sıfırlanır). Kuyruk boşalırsa (ağ takıldı) ya da duraklatılırsa, yeniden
+başlarken çizelge sıfırlanır (patlama olmaz). Kuyruk ~1 sn (50 çerçeve); çözücü kuyruk doluyken
+okumayı bekler, böylece dosya ve radyo gerçek zamanlı hızda okunur. RTP sıra/zaman damgası
+yayıncıda tutulur (her pakette +1 / +960); werift SSRC ve yük türünü kendisi yazar.
+
+**Yeniden örnekleme:** Lanczos (a=8), aşağı örneklemede kesim hedef Nyquist'e çekilir; ağırlıklar 512 alt
+konum için önceden hesaplanır (örnek başına `sin` çağrılmaz). Konum çıkış sayacından hesaplanır, hata birikmez.
+
+**VoxMan teklifi:** yalnız gönderen ses (Opus PT 111, `minptime=10;useinbandfec=1;stereo=0`) + `JanusDataChannel`,
+`bundlePolicy: max-bundle`. werift `setLocalDescription`'da adayları toplayıp SDP'ye koyar; `publish`
+bu SDP ile gider, ardından trickle `{completed:true}`. Janus adayları yanıtta verir.
+
+**Bilinen sınırlar:** HLS ve çalma listesi (.m3u/.pls) yok; ffmpeg ağ akışını stdin'den alır (yerel ağ
+kuralı aşılamasın diye), bu yüzden geri sarma isteyen biçimler (MP4/M4A) yalnız dosyadan çalar. TURN yok.
+`driver.stats` (`{packetsSent, bytesSent, publishing}`) tanılama içindir, belgelenmez.
+
+**Takma:** `lib/voice/webrtc.js` dosyası `createVoiceDriver` dışa aktardığı için kendiliğinden kullanılır.
 Kullanıcı kendi sürücüsünü `new VoxBot({ voice: { driver: fabrika, ...ayarlar } })` ile de verebilir.
-Ağır bağımlılıklar (`werift`, Opus kodlayıcı) `optionalDependencies` olmalı ve sürücü içinde tembel
-`require` edilmeli; yoksa anlaşılır bir hata dönmeli (ses olmadan kütüphane çalışmaya devam eder).
+Sürücü seçenekleri (`ctx.options` = kullanıcının `voice` nesnesi): `stunServers`, `ffmpegPath`,
+`blockPrivateNetworks` (varsayılan `fetch.blockPrivateNetworks`), `sandbox` (varsayılan `true`: dosyalar `mediaRoot` dışına çıkamaz).
 
 ```js
 createVoiceDriver(ctx) → driver
@@ -180,7 +214,11 @@ Sunucu protokolü (C# referansı: Bot Manager `Core/Voice/BotVoiceSession.cs`, `
   `bot_voice_ready` ayrıca `stage` alanı taşır. Kaynaklar:
   dosya (`mediaRoot`'a göre), http(s) (internet radyosu dahil); MP3/Ogg/WAV yerleşik, diğerleri ffmpeg ile.
 
-Testler: sürücü olmadan da `test/` geçmeli; sürücü testleri sahte bir Janus ile ayrı dosyada.
+Testler: `test/voice.test.js` (ses paketleri yoksa ilgili testler atlanır). Uçtan uca testte sahte VoxMan
+(Janus WS protokolü + werift yanıtlayıcı) yerel makinede çalışır: teklif SDP'si, `joined_janus_room`, 46–52 RTP paketi/sn,
+ardışık sıra numarası, +960 zaman damgası, ~20 ms aralık, Opus çözülünce 440 Hz, `updateSpeaking` 1→0, çıkışta VoxMan `leave`.
+Canlı deneme (beta): bot hesabıyla odaya katıl, radyo çal, `getHost(bot).voiceDriver.stats` ile giden paketleri
+ve `trace` günlüğünde VoxMan `webrtcup` / `media audio alıyor` olaylarını izle.
 
 ## `@voxnup/bot/discord` (discord.js uyum modülü)
 
