@@ -41,7 +41,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "voxnup-bot": "./bin/voxnup-bot.js"
+    "voxnup-bot": "bin/voxnup-bot.js"
   },
   "files": [
     "lib/",
