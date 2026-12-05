@@ -1,0 +1,227 @@
+# @voxnup/bot
+
+Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'daki SDK'nın aynısı (aynı
+çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
+sunucun ve araçların.
+
+> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı. Bot sesi ve `@voxnup/bot/discord` yakında.
+
+[English](#english) aşağıda.
+
+## Kurulum
+
+```bash
+npm install @voxnup/bot
+```
+
+Node 18 ya da üstü gerekir. Tek bağımlılık `ws`.
+
+## Hızlı başlangıç
+
+Bot Manager'daki sınıf biçimi aynen geçerli:
+
+```js
+const { VoxBot } = require('@voxnup/bot');
+
+class Zar extends VoxBot {
+    constructor() {
+        super();
+        this.name = 'zar';
+        this.prefix = '!';
+        this.command('zar', {
+            description: 'Zar atar',
+            options: [{ name: 'yüz', type: 'integer', min: 2, max: 100 }], // "/" menüsüne de kaydedilir
+        }, (ctx) => {
+            const n = Number(ctx.isInteraction ? ctx.options['yüz'] : ctx.args[0]) || 6;
+            return ctx.reply(`🎲 ${Math.floor(Math.random() * n) + 1}`);
+        });
+    }
+    onReady(info) { console.log('Hazırım:', info.user.displayName); }
+}
+
+new Zar().login(); // VOXNUP_API_KEY ve VOXNUP_TOKEN ortam değişkenlerinden
+```
+
+Sınıf yazmadan da olur:
+
+```js
+const { VoxBot } = require('@voxnup/bot');
+
+const bot = new VoxBot({ name: 'ping', prefix: '!' });
+bot.command('ping', (ctx) => ctx.reply('pong'));
+bot.on('message', (text, user, roomKey, channelKey, msg) => {
+    if (msg.mentionsMe) msg.reply(`Efendim ${user.displayName}?`);
+});
+bot.login({ apiKey: process.env.VOXNUP_API_KEY, token: process.env.VOXNUP_TOKEN });
+```
+
+ESM de çalışır: `import { VoxBot, EmbedBuilder } from '@voxnup/bot';`. TypeScript tipleri pakette.
+
+## Kimlik ve ortam
+
+Token ile API anahtarını koda yazma. Öncelik sırası:
+
+1. `bot.login({ apiKey, token })`
+2. `new VoxBot({ apiKey, token })`
+3. Ortam değişkenleri `VOXNUP_API_KEY` ve `VOXNUP_TOKEN`. Bot Manager Node botlarına bunları kendisi verir.
+
+| Ortam değişkeni | Anlamı |
+|---|---|
+| `VOXNUP_API_KEY`, `VOXNUP_TOKEN` | Kimlik (`VOXNUP_BOT_TOKEN` da olur) |
+| `VOXNUP_ENV` | `prod` (varsayılan) ya da `beta` |
+| `VOXNUP_API_BASE_URL`, `VOXNUP_WS_URL` | Adresleri elle ver (`VOXNUP_ENV`'den önce gelir) |
+| `VOXNUP_OWNERS` | `ownerOnly` komutlarını kullanabilecek kullanıcı anahtarları (virgülle) |
+| `VOXNUP_STATE_DIR` | Kalıcı hafıza klasörü (varsayılan `./states`) |
+| `VOXNUP_LOG_LEVEL` | `trace`, `info` (varsayılan), `warn`, `error`, `silent` |
+
+Adresler: prod `https://voxnup.com` + `wss://ws.voxnup.com`, beta `https://beta.voxnup.com` + `wss://beta-ws.voxnup.com`.
+
+## Seçenekler
+
+Kurucuya ya da `login()`'e verilir. Hepsi isteğe bağlı.
+
+| Seçenek | Varsayılan | Anlamı |
+|---|---|---|
+| `name`, `version`, `description`, `prefix` | | Bot alanları. Alt sınıfta `this.name = ...` ile de verilir |
+| `apiKey`, `token` | ortam | Kimlik |
+| `env` | `prod` | `beta` ise beta adresleri |
+| `apiBaseUrl`, `wsUrl` | prod | Adresler |
+| `owners` | `[]` | Bot sahipleri (kullanıcı anahtarları) |
+| `stateDir` | `./states` | Hafıza: `<stateDir>/<bot>/<dosya>.json` |
+| `assetsDir` | çalışma klasörü | `setAvatar('avatar.png')` gibi göreli yolların kökü |
+| `logger` | konsol | `(level, message, botName) => {}`, console/pino benzeri nesne ya da `false` |
+| `logLevel` | `info` | `trace` gelen/giden WS çerçevelerini de yazar |
+| `rateLimit` | 5 sn'de 5 mesaj, sıra 50 | `{ messagesPerWindow, windowSeconds, maxQueuedMessages }` |
+| `reconnect` | 1 sn → 30 sn | `{ initialDelayMs, maxDelayMs }` |
+| `fetch` | 15 sn, 2048 KB, yerel ağ kapalı | `{ timeoutSeconds, maxResponseKb, blockPrivateNetworks }` |
+| `handleSignals` | `true` | Ctrl+C / SIGTERM'de botları düzgün kapatır |
+| `slashSync`, `autoDefer` | | SDK'daki anlamıyla |
+
+## API
+
+API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrıntılı anlatım Bot Manager'ın
+`docs/BOT-GELISTIRME.md` belgesinde. Kısaca:
+
+- **Komutlar:** `this.command(ad, { description, usage, aliases, cooldown, ownerOnly, perm, minArgs, allow, hidden }, ctx => ...)`.
+  Sohbette `/botadi:komut` ya da `prefix` + komut. Yardım listesi kendiliğinden: `/botadi:yardim`.
+- **Slash komutları:** `options` ya da `slash: true` verilen komut bağlanınca "/" menüsüne kaydedilir.
+  `ctx.isInteraction`, `ctx.options`, `ctx.get(ad)`, `ctx.reply(metin, { ephemeral })`, `ctx.defer()`, `ctx.followUp()`.
+  2 sn'de yanıt vermeyen işleyici kendiliğinden ertelenir (`autoDefer: false` ile kapanır).
+- **Embed'ler:** `sendMessage(metin, roomKey, { embeds })`, `ctx.reply({ content, embeds, ephemeral })`,
+  `msg.reply(metin, { embeds })`. En çok 10 embed; yalnız embed'li mesajda metin `''` olabilir. Kanal
+  odasında botun "Bağlantı Yerleştir" izni gerekir. `EmbedBuilder` yardımcıdır:
+  ```js
+  const { EmbedBuilder } = require('@voxnup/bot');
+  ctx.reply({ embeds: [new EmbedBuilder().setTitle('Skor').setColor('Voxnup').addFields({ name: 'Ayşe', value: '12', inline: true })] });
+  ```
+- **Mesajlaşma:** `sendMessage`, `sendDirectMessage`, `editMessage`, `deleteMessage`, `startTyping`/`stopTyping`.
+- **Olaylar:** `onReady`, `onMessage`, `onInteraction`, `onAddedToChannel`, `onMemberTimedOut`, `onServerError`,
+  `onDisconnected`, `onReconnected`, `onStop`, `onError`... Ya da `bot.on('message', fn)`.
+- **Moderasyon:** `timeoutUser(roomKey, userKey, saniye, sebep)`, `removeTimeout`, `moveUser`, `kickFromRoom`, `deafenUser`.
+- **Yetkiler:** `getMemberPerms(roomKey, userKey)`, `hasPerm(ctx, 'manage_messages')` (10 sn önbellek).
+- **Kalıcı hafıza:** `getState`, `setState(anahtar, değer, hemenYaz)`, `deleteState`, `stateKeys`, `saveState`.
+  Dosya biçimi Bot Manager'la aynı: `states/<bot>/` klasörü olduğu gibi taşınabilir.
+- **HTTP:** `this.fetch(url, { method, headers, body, auth })` → `{ ok, status, text, json, error }`; hiç reddetmez,
+  yerel ağa (localhost, 10.x, 192.168.x...) gitmez. Node'un kendi `fetch`'i de serbest.
+- **Avatar:** `setAvatar('avatar.png' | 'https://...' | 'data:image/png;base64,...')`, `removeAvatar()`. 10 dakikada 2 değişiklik.
+- **Zamanlayıcılar:** `every(ms, fn)`, `after(ms, fn)`, `cancel(id)`; bot durunca temizlenir.
+- **Node'a özgü:** `login()`, `stop()` (= `destroy()`), `status`, `connected`.
+
+Örnekler `examples/` klasöründe: `ping.js`, `zar-slash.js`, `embed.js`, `moderasyon.js`.
+
+### Hız sınırı
+
+İstemci, döngüye giren bir botun hesabını yakmaması için mesajları sınırlar (varsayılan 5 sn'de 5).
+Fazlası atılmaz, sıraya girer; sıra 50'yi aşarsa yeni mesaj reddedilir. Bütün giden işlemler tek sıradan
+gider, yani bir mesajdan sonra gönderilen işlem onu geçmez. Sunucu ayrıca bağlantı başına 15 anlık,
+saniyede ~2,5 mesaja izin verir.
+
+### Bağlantı
+
+Kopunca 1 sn'den 30 sn'ye artan beklemeyle yeniden bağlanır. Sunucu oturumu reddederse önce yeniden
+login olur; art arda 3 başarısız login'de bot durur (token yenilenmiş ya da bot silinmiş olabilir).
+Ctrl+C ya da SIGTERM gelince `onStop` çalışır, bekleyen mesajlar gönderilir (en çok 2 sn), oturum kapanır
+ve hafıza diske yazılır.
+
+## Bot Manager botunu Node'da çalıştırmak
+
+Bot Manager biçimindeki tek dosyalı bot **değiştirmeden** çalışır:
+
+```bash
+npx voxnup-bot bots/zar.js --config bots/zar.json          # prod
+npx voxnup-bot bots/zar.js --config bots/zar.json --env beta
+```
+
+`voxnup-bot` global `VoxBot`'u tanımlar, dosyayı yükler, `globalThis.bot_instance`'ı (ya da `module.exports`
+sınıfını/örneğini) bulur ve `bots/<ad>.json`'daki `bot_token`, `api_key`, `owners` ile bağlanır.
+
+Bot dosyasını gerçek bir Node modülüne çevirmek için iki satır değişir:
+
+```diff
++const { VoxBot } = require('@voxnup/bot');
+ class Zar extends VoxBot { ... }
+-globalThis.bot_instance = new Zar();
++new Zar().login();
+```
+
+Farklar:
+
+| | Bot Manager (Jint) | @voxnup/bot (Node) |
+|---|---|---|
+| Kum havuzu | Var (süre, bellek, komut sınırı; .NET yok) | Yok, tam yetki: `require`, npm, dosya sistemi |
+| Global `fetch` | SDK'nın `fetch`'i (`{ ok, text, json }`) | Node'un gerçek `fetch`'i (`Response`). Aynı davranış için `this.fetch` kullanın |
+| `setTimeout` / `setInterval` | SDK zamanlayıcıları | Node'unkiler. `this.every/after/cancel` iki yerde aynı |
+| `console` | Bot Manager günlüğüne | Node konsoluna (SDK'nın kendi günlüğü `logger` seçeneğine) |
+| Kimlik | `bots/<ad>.json` ya da `VOXNUP_<AD>_BOT_TOKEN` | `login()`, `VOXNUP_API_KEY` / `VOXNUP_TOKEN` ya da `--config` |
+| `setAvatar('x.png')` | Yalnız `bots/` klasörü | `assetsDir`'e göre (varsayılan çalışma klasörü; `voxnup-bot`'ta bot dosyasının klasörü) |
+| Hafıza | `states/<bot>/` | `<stateDir>/<bot>/`, aynı biçim |
+| Bot sesi (`this.voice`) | Var | Yakında. Şimdilik `voice.join` "yakında" hatasıyla reddeder |
+| v1 botları (`class voxbot`, VoxBot'u kalıtmayan) | Çalışır | Desteklenmez; `extends VoxBot` gerekir |
+
+## discord.js uyumu
+
+`@voxnup/bot/discord` (discord.js v14 API'si Voxnup protokolü üstünde) yakında. Şimdilik içe aktarmak
+"yakında" hatası verir.
+
+## Geliştirme
+
+```bash
+npm test             # sahte sunucuyla (süreç içi) testler
+npm run check-sdk    # SDK çekirdeği Bot Manager'daki kopyayla aynı mı
+node scripts/smoke.js --config <kimlik.json> --env beta   # gerçek sunucuya login + hazır + çıkış
+```
+
+SDK çekirdeği (`lib/core/voxnup-sdk.js`) Bot Manager'la ortaktır; nasıl eşitlendiği ve iç arayüzler
+(ses sürücüsü, discord modülü) `docs/INTERNALS.md`'de.
+
+## Lisans
+
+MIT
+
+---
+
+## English
+
+`@voxnup/bot` is the official Node.js library for writing [Voxnup](https://voxnup.com) bots. It runs the very
+same SDK core as Bot Manager, on real Node: npm packages, multi-file projects, TypeScript.
+
+```js
+const { VoxBot, EmbedBuilder } = require('@voxnup/bot'); // or: import { VoxBot } from '@voxnup/bot'
+
+const bot = new VoxBot({ name: 'dice', prefix: '!' });
+bot.command('roll', { description: 'Rolls a die', options: [{ name: 'sides', type: 'integer' }] }, (ctx) =>
+    ctx.reply({ content: `🎲 ${1 + Math.floor(Math.random() * (ctx.options?.sides || 6))}`,
+                embeds: [new EmbedBuilder().setTitle('Dice').setColor('Voxnup')] }));
+bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
+```
+
+- Credentials: `login({ apiKey, token })`, constructor options, or `VOXNUP_API_KEY` / `VOXNUP_TOKEN`.
+- Environment: `env: 'beta'` / `VOXNUP_ENV=beta`, or `apiBaseUrl` / `wsUrl`. Defaults to production.
+- Commands work as text (`/botname:cmd`, or `prefix` + cmd) and, with `options` or `slash: true`, as slash commands.
+- Messages and slash replies can carry up to 10 embeds (`{ content, embeds, ephemeral }`).
+- Built in: reconnect with backoff and re-login, client-side rate limit (5 msgs / 5 s, queued),
+  JSON-file state (`stateDir`), `this.fetch` that blocks private networks, graceful SIGINT/SIGTERM shutdown.
+- Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
+- Not yet available: bot voice in Node and the `@voxnup/bot/discord` discord.js compatibility layer.
+
+Typings are bundled (`types/index.d.ts`). License: MIT.
