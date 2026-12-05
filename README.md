@@ -4,7 +4,7 @@ Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'd
 çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
 sunucun ve araçların.
 
-> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı. `@voxnup/bot/discord` yakında.
+> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı.
 
 [English](#english) aşağıda.
 
@@ -213,10 +213,78 @@ o zaman `voice.join` hangi paketlerin kurulacağını söyleyen bir hatayla redd
 
 Örnek: `examples/radyo.js` (`!radyo <adres>`, `!dur`, `!ses 0.5`, `!çık`).
 
-## discord.js uyumu
+## Discord botunu taşıma
 
-`@voxnup/bot/discord` (discord.js v14 API'si Voxnup protokolü üstünde) yakında. Şimdilik içe aktarmak
-"yakında" hatası verir.
+`@voxnup/bot/discord`, discord.js v14 API'sini Voxnup bot protokolünün üstünde taklit eder. Discord için
+yazılmış bir bot (çok dosyalı, npm bağımlılıklı, CommonJS ya da ESM) genelde **tek satır** değiştirilerek
+Voxnup'ta çalışır:
+
+```js
+const { Client, GatewayIntentBits, Events } = require('@voxnup/bot/discord'); // require('discord.js') yerine
+// import { Client, GatewayIntentBits } from '@voxnup/bot/discord';           // ESM
+```
+
+Voxnup sunucusunda Discord API'si yoktur; tüm çeviri bu modülde yapılır. Discord'da olup Voxnup'ta
+karşılığı olmayan her API **`Voxnup'ta henüz desteklenmiyor: …`** hatası verir (sessizce yanlış çalışmaz).
+Örnek: `examples/discord/` (rehberdeki gibi `commands/`, `events/`, `deploy-commands.js`).
+
+**Kimlik.** `client.login(token)` Discord token'ını kullanmaz (uyarı verir). Kimlik sırası:
+`'voxnup.<apiKey>.<token>'` biçiminde verilen token > `new Client({ voxnup: { apiKey, token } })` >
+`VOXNUP_API_KEY` / `VOXNUP_TOKEN`. `voxnup` seçeneğine `VoxBot` seçenekleri de verilir (`env`, `apiBaseUrl`,
+`wsUrl`, `stateDir`, `logLevel`...) ve şunlar: `prefetchPermissions` (`auto` | `all` | `interactions` |
+`none`), `autoDefer` (varsayılan `true`), `persistIds` (varsayılan `true`). `client.voxnup`, içerideki
+`VoxBot`'tur (ses, kalıcı hafıza gibi Voxnup API'leri için).
+
+**Kavramlar.** Discord sunucusu (guild) = Voxnup **kanalı**; Discord kanalı = Voxnup **odası** (metin,
+ses, DM, konu başlığı). `deploy-commands.js` kalıbındaki `REST` + `Routes`, Voxnup slash kaydına çevrilir;
+aynı süreçte giriş yapmış bir `Client` yoksa geçici bir bağlantı açıp kapatır.
+
+**Kimlik eşlemesi (ID).** Voxnup anahtarları UUID'dir; discord.js kodu ise sayısal snowflake bekler
+(`BigInt(id)`, `/^\d{17,20}$/`). Her anahtar, türüyle birlikte (`user:`, `guild:`, `channel:`, `role:`,
+`message:`...) SHA-1'den türetilen **belirlenimci, 19 haneli** bir snowflake'e çevrilir: aynı anahtar her
+zaman aynı kimliği verir, türler karışmaz. Geri çeviri için görülen kullanıcı/kanal/oda/rol/emoji kimlikleri
+`<stateDir>/discord-ids/<botAnahtarı>.json`'a yazılır; bot yeniden başlayınca kanal ve odalar önbelleğe
+geri gelir. Her nesnenin `voxnupKey` alanı Voxnup anahtarını verir; kimlik isteyen her yere ham Voxnup
+anahtarı da verilebilir. `@everyone` rolünün kimliği kanalın kimliğiyle aynıdır (Discord'daki gibi).
+Discord'daki gerçek kimlikler (config.json'daki `guildId` gibi) Voxnup'ta geçersizdir: bilinmeyen kanal
+kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
+
+| Alan | Durum |
+|---|---|
+| `Client`, intents, partials, `login`/`destroy`, `ready`/`clientReady`, `shard*` olayları | ✅ |
+| `messageCreate` / `messageUpdate` / `messageDelete`, `typingStart` | ✅ |
+| `interactionCreate` (yalnız slash komutları) | ✅ |
+| `guildCreate` (bot kanala eklenince), `guildMemberAdd` | ✅ |
+| `voiceStateUpdate` | ✅ `GuildVoiceStates` intent'iyle; çıkışlar her zaman, girişler kanal izlenince |
+| `messageReactionAdd` / `Remove` | ✅ bu oturumda görülen mesajlar; botun eski mesajlarına yalnız ekleme |
+| `presenceUpdate` | ✅ arkadaş etkinlikleri ölçüsünde |
+| `guildMemberRemove`, `guildDelete`, `channelCreate` ... | ❌ olay yok |
+| `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ |
+| `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
+| Dosya ekleri, düğmeler, seçim menüleri, modallar, anketler, çıkartmalar | ❌ (bileşenler yakında Voxnup'ın kendi özelliği olarak) |
+| `message.react` | ⚠️ emoji, biri onunla tepki verdikten sonra kullanılabilir |
+| `messages.fetch` (geçmiş), `pin`, `startThread` | ❌ yalnız bu oturumda görülen mesajlar `fetch(id)` ile |
+| `SlashCommandBuilder`: string/integer/number/boolean/user/role/channel, choices, min/max, uzunluk | ✅ |
+| Alt komutlar, otomatik tamamlama, mentionable/attachment seçenekleri, bağlam menüleri | ❌ |
+| `setDefaultMemberPermissions` | ✅ Voxnup'ta tek izne çevrilir |
+| `REST` + `Routes.applicationCommands` / `applicationGuildCommands` | ✅ diğer REST yolları ❌ |
+| `reply`, `deferReply`, `editReply`, `followUp`, `fetchReply`, `deleteReply`, `ephemeral` / `MessageFlags.Ephemeral` | ✅ |
+| `options.getString/Integer/Number/Boolean/User/Member/Role/Channel` | ✅ |
+| `PermissionFlagsBits`, `PermissionsBitField`, `member.permissions`, `memberPermissions` | ✅ Voxnup kanal izinlerinden |
+| `member.timeout` (60 sn–7 gün), `voice.setChannel` / `disconnect` / `setMute` / `setDeaf` | ✅ |
+| `member.kick` / `ban`, roller, takma ad, üye/rol/kanal listesi çekme, `guild.memberCount` | ❌ |
+| `user.setPresence` / `setActivity` / `setStatus` / `setAvatar` | ✅ |
+| `Collection`, biçimlendiriciler (`bold`, `time`...), `Colors`, enum'lar, `SnowflakeUtil` | ✅ |
+| `@discordjs/voice`, `WebhookClient`, `ShardingManager` | ❌ (ses için `client.voxnup.voice`) |
+
+**İzinler.** `member.permissions` eşzamanlıdır, sunucudan yüklenir: etkileşimlerde ve komut gibi görünen
+(harf/rakamla başlamayan ya da botu etiketleyen) mesajlarda önceden yüklenir. Yüklenmemişse açık hata
+(`VOXNUP_PERMS_NOT_LOADED`) verir; `await message.member.fetch()` yükler. Kanal sahibi ve yöneticiler tüm
+izinlere sahiptir; karşılığı olmayan Discord izinleri yalnız onlarda `true` döner. Eşleme:
+`require('@voxnup/bot/discord').PERM_TO_VOXNUP`.
+
+**Biçim.** Gönderilen metinde `<@id>` → `@kullanıcıadı`, `<#id>` → `#oda`, `<@&id>` → `@rol`,
+`<t:…>` → tarih, `[metin](adres)` → `metin (adres)`, `# Başlık` → kalın; kod blokları olduğu gibi kalır.
 
 ## Geliştirme
 
@@ -261,6 +329,15 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   MP3, Ogg Vorbis and WAV built in (pure JS/WASM optional dependencies: werift, opusscript, mpg123-decoder,
   ogg-vorbis; skip them with `--omit=optional`), other formats through ffmpeg if installed. Files are confined to
   `assetsDir`; URLs follow the same private-network rule as `this.fetch`.
-- Not yet available: the `@voxnup/bot/discord` discord.js compatibility layer.
+- Porting a Discord bot: replace `require('discord.js')` with `require('@voxnup/bot/discord')` (or the ESM import).
+  It emulates the discord.js v14 API on top of the Voxnup bot protocol (the server has no Discord API).
+  Guild = Voxnup channel, channel = Voxnup room. Supported: Client and its core events, caches, Message, embeds,
+  SlashCommandBuilder + REST/Routes deploy scripts, ChatInputCommandInteraction (reply/defer/edit/followUp,
+  ephemeral), PermissionsBitField mapped from Voxnup permissions, timeout, voice move/disconnect, presence,
+  Collection and formatters. Unsupported APIs (components, files, subcommands, kick/ban, member lists...) throw
+  `Voxnup'ta henüz desteklenmiyor: …`. The Discord token is ignored; credentials come from
+  `'voxnup.<apiKey>.<token>'`, `new Client({ voxnup: { apiKey, token } })` or `VOXNUP_API_KEY` / `VOXNUP_TOKEN`.
+  IDs are deterministic 19-digit snowflakes derived from Voxnup keys (type-tagged SHA-1), persisted under
+  `<stateDir>/discord-ids/`; `voxnupKey` gives the raw key. Example: `examples/discord/`.
 
-Typings are bundled (`types/index.d.ts`). License: MIT.
+Typings are bundled (`types/index.d.ts`, `types/discord.d.ts`). License: MIT.

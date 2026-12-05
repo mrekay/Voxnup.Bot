@@ -222,19 +222,53 @@ ve `trace` günlüğünde VoxMan `webrtcup` / `media audio alıyor` olaylarını
 
 ## `@voxnup/bot/discord` (discord.js uyum modülü)
 
-Şimdilik `lib/discord/index.js` içe aktarılınca `VOXNUP_NOT_IMPLEMENTED` hatası fırlatır. Yerine konacak modül:
+Giriş: `package.json` `exports["./discord"]` → `lib/discord/index.js` (CJS), `lib/discord/index.mjs` (ESM, aynı
+CJS nesnesini yeniden dışa aktarır; yeni dışa aktarım eklenince index.mjs'deki ad listesine de eklenmeli,
+`test/discord.test.js` ESM testi eksiği yakalar), tipler `types/discord.d.ts`.
 
-- Giriş noktaları hazır: `package.json` `exports["./discord"]` → `lib/discord/index.js` (CJS) ve
-  `lib/discord/index.mjs` (ESM, CJS'yi yeniden dışa aktarır); tipler `types/discord.d.ts`.
-- Önerilen yapı: `Client` içeride bir `VoxBot` örneği tutar (`slashSync: false`, komutları
-  `REST.put(Routes.applicationCommands...)` taklidinde `bot.registerCommands` ile kaydeder).
-  `client.login(token)` verilen token'ı yok sayıp `VOXNUP_API_KEY`/`VOXNUP_TOKEN` (Bot Manager verir) ile
-  `bot.login()` çağırır.
-- Olaylar: `bot.on('message' | 'interaction' | 'ready' | 'messageEdited' | 'messageDeleted' | 'addedToChannel' | ...)`
-  ya da daha düşük seviye için `getHost(bot).on('raw', ...)`. Slash için `onInteraction` yerine her komut
-  `bot.command(ad, { slash: true, options }, ...)` ile de kaydedilebilir.
-- Gönderim: `bot.sendMessage(text, roomKey, { embeds })`, etkileşim yanıtı `ctx.reply/defer/followUp`;
-  ham işlem gerekirse `getHost(bot).sendAction(...)`.
-- Eşleme kuralları (nesne biçimleri, ID eşleme, slash dönüşümü, izin eşlemesi) Voxnup `d940b2e1`'de
-  kaldırılan sunucu katmanında ve Bot Manager `feat/discord-compat` (952ac6c) Jint kılıfında.
-- Desteklenmeyen API: `throw new Error("Voxnup'ta henüz desteklenmiyor: X")`.
+Dosyalar:
+
+- `client.js` — `Client` (EventEmitter). İçeride `new VoxBot({ slashSync: false, autoDefer })` ve onun host'u.
+  Voxnup olaylarını SDK'dan önce gelen `host.on('raw')` ile okur (`new_message`, `message_edited`,
+  `delete_message`, `update_message`, `reaction_added`, `typing_start`, `user_joined_to_room` /
+  `user_leaved_to_room`, `bot_added_to_channel`, `channel_member_joined`, `user_activity`, hata zarfları).
+  Slash etkileşimleri SDK'nın `bot.on('interaction', ctx)` kancasından gelir (tanımsız komutu SDK reddetmesin
+  diye); yanıtlar `ctx.reply/defer/followUp` ile. Olaylar `_dispatch` zinciriyle sırayla yayınlanır (izin ön
+  yüklemesi beklenirken sonraki olay öne geçmez). Dinleyici hataları süreci düşürmez ('error' ya da konsol).
+- Gönderim SDK'nın `sendMessage`'ı yerine kendi hattından: `msg_send` + `data.temp_id`; kendi
+  `new_message`/`message_edited` olayındaki temp_id ile çözülür, `msg_send_failed` ve `action: 'msg_send'` hata
+  zarfı sıradaki bekleyeni (FIFO) reddeder. Yanıt alıntısı `data.quotation_message_key`, `tts` → `/tts ` öneki.
+  Discord işaretleri `_convertMarkup` ile çevrilir (kod blokları korunur).
+- Diğer istekler `_request(action, data, { op, match })`: beklenen olay gelince çözülür; aynı işlemin hata zarfı
+  reddeder; op yoksa kısa süre sonra null ile çözülür. `get_member_perms`/`timeout_user`/`remove_timeout`
+  kanal anahtarıyla (`channel_key`) gönderilir.
+- `structures.js` / `managers.js` — discord.js yapıları ve yöneticileri; tüm sunucu işi `client._xxx`
+  yardımcılarına gider. Desteklenmeyenler `util/errors.js` `unsupportedMethods/Getters` ile tanımlanır.
+- `builders.js` — `EmbedBuilder` (çekirdek `lib/embed.js` üstüne), `SlashCommandBuilder`, `toVoxnupCommand` /
+  `fromVoxnupCommand`, desteklenmeyen kurucular.
+- `rest.js` — `REST` + `Routes`; yalnız `/applications/:id[/guilds/:gid]/commands[/:cid]` yolları. Sırayla kendi
+  Client'ı (`client.rest`), süreçteki hazır Client, yoksa geçici Client (login → işlem → destroy).
+- `util/snowflake.js` — kimlik eşlemesi: `BASE + sha1("tür:anahtar")[ilk 52 bit] * 16 + etiket`
+  (`BASE` = 2026-01-01'in Discord epoch'u; etiketler: user 1, guild 2, channel 3, role 4, message 5,
+  command 7, interaction 8, emoji 9, application 10). `IdRegistry` kimlik → anahtar tablosu; user/guild/
+  channel/role/emoji/command türleri `<stateDir>/discord-ids/<botAnahtarı>.json`'a 2 sn gecikmeli, atomik
+  yazılır. Sayı olmayan girdi ham Voxnup anahtarı sayılır.
+- `util/bitfield.js` — `PermissionFlagsBits` ↔ Voxnup izinleri (`PERM_TO_VOXNUP`), `fromVoxnup` (sahip/yönetici:
+  tümü, üye değil: hiçbiri), `toVoxnupPerm` (slash `required_perm` tek izin; karşılıksız → `administrator` + uyarı).
+
+Sunucu kısıtları (tasarımı belirleyen):
+
+- Botun kanal/oda/üye listesini ya da mesaj geçmişini veren bot işlemi yok (`get_channels` yalnız geliştirici;
+  PHP `/app` uçları CSRF planı yüzünden bilerek kullanılmıyor). Önbellekler olaylardan ve kalıcı kimlik
+  tablosundan dolar.
+- `user_joined_to_room` yalnız kanalı izleyenlere gider: `GuildVoiceStates` intent'i verilirse bilinen
+  kanallar için `watch_channel` gönderilir. Üyenin kanaldan çıkışı için olay yok (`guildMemberRemove` yok).
+- `reaction_added` yalnız mesaj sahibine gelir; diğer tepkiler `update_message`'daki tam listenin önceki
+  anlık görüntüyle farkından çıkarılır. `addEmoji` emoji tablosu anahtarı ister; unicode → anahtar eşlemesi
+  `update_message` satırlarından öğrenilir (kalıcı tabloda `emoji` türü, `u:<anahtar>`).
+- Üyeyi kanaldan atma/yasaklama WS'te yok (yalnız PHP) → `kick`/`ban` desteklenmez.
+- Aynı bot için ikinci WS bağlantısı diğerini düşürmez, ama `interaction_create` tüm bağlantılara gider:
+  canlı denemede `autoDefer: false` + boş `interactionCreate` dinleyicisi kullanın.
+
+Testler: `test/discord.test.js`, sahte sunucu `test/helpers/discord-fake.js` (FakeVoxnup + düzenleme →
+`message_edited`, kanal anahtarlı `member_perms`, zaman aşımı, silme, tepki, komut kaydı/okuma).
