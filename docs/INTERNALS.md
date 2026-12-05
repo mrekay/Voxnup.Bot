@@ -63,9 +63,16 @@ SDK'ya yeni metot eklendiğinde Node tarafında kod değişmez (yalnız `types/i
 | `__h_meta()` | `{botName, userKey, nickname, username, owners, connectCount, runtime:'node', libraryVersion}` | MetaJson |
 | `__h_setAvatar(id, source)` | `loadAvatarSource` + `/api/v1/setAvatar` → `dispatch('avatar', ...)` | AvatarUploader |
 | `__h_voice(cmd, argsJson)` → JSON | ses sürücüsü (`driver.command`) | BotVoiceSession |
+| `__h_upload(id, roomKey, filesJson)` (isteğe bağlı) | `lib/files.js` `loadFiles` + `/api/v1/uploadAttachment` → `dispatch('upload', {id, result})` | yok (SDK dosyalı gönderimi açık hatayla reddeder) |
 
 `dispatch` türleri: `connected`, `ws` (ham WS metni), `disconnected` (`{reason}`), `timer`, `fetch`, `avatar`,
-`voice`, `stop`. Olay sırası Bot Manager'la aynıdır: `connected` → `ws` (hoş geldin, `user_data` = hazır).
+`voice`, `upload`, `stop`.
+
+Bot protokolü istekleri (`bot_channels_get`, `channel_members_get`, `room_messages_get`, `channel_member_kick` /
+`_ban` / `_unban`, `channel_bans_get`) SDK'da `botRequest` ile `req_id` (`q<sıra>`) taşır; yanıt işlemleri
+`bot_channels`, `channel_members`, `room_messages`, `channel_bans`, `channel_moderation_result`
+(`{req_id, ok, ...}`), hata zarfı aynı işlemin en eski bekleyenini reddeder, 15 sn zaman aşımı. Bot Manager'ın
+C# `AllowedActions` listesinde bu işlemler henüz yok: orada `__h_send` false döner ve SDK açık hatayla reddeder. Olay sırası Bot Manager'la aynıdır: `connected` → `ws` (hoş geldin, `user_data` = hazır).
 
 Bilinçli farklar:
 - `meta.username` Node'da `user_data.username`'dan doldurulur (Bot Manager boş verir); `/kullaniciadi:komut` da çalışır.
@@ -113,6 +120,7 @@ host.options       // çözülmüş seçenekler (apiBaseUrl, wsUrl, stateDir, ..
 host.isConnected, host.status
 host.creds         // { apiKey, token } (login'den sonra) — REST çağrıları için
 host.cookieHeader  // oturum çerezi (REST için)
+await host.uploadAttachments(roomKey, files) // → [{file_id, file_name_real, file_size, file_type}] (msg_send data.files)
 ```
 
 ## Ses sürücüsü (bot sesi, werift + Opus)
@@ -258,15 +266,23 @@ Dosyalar:
 
 Sunucu kısıtları (tasarımı belirleyen):
 
-- Botun kanal/oda/üye listesini ya da mesaj geçmişini veren bot işlemi yok (`get_channels` yalnız geliştirici;
-  PHP `/app` uçları CSRF planı yüzünden bilerek kullanılmıyor). Önbellekler olaylardan ve kalıcı kimlik
-  tablosundan dolar.
+- Kanallar `ready` öncesi `bot_channels_get` ile yüklenir (`_loadGuilds`, en çok 8 sn;
+  sunucu desteklemiyorsa önbellekler eskisi gibi olaylardan ve kalıcı kimlik tablosundan dolar). `_applyGuild`
+  rolleri, kategorileri (`GuildCategory`), odaları (`_info`), konu başlıklarını ve botun kendi üye kaydını kurar;
+  yeniden bağlanınca ve `bot_added_to_channel`'da tekrar çağrılır.
+- Üye listesi `channel_members_get` (sayfa 1000, `after` imleci), geçmiş `room_messages_get` (en çok 100),
+  atma/yasaklama `channel_member_kick/ban/unban` + `channel_bans_get`. Sunucu tarafı Discord'a özgü hiçbir şey
+  bilmez; çeviri burada.
 - `user_joined_to_room` yalnız kanalı izleyenlere gider: `GuildVoiceStates` intent'i verilirse bilinen
-  kanallar için `watch_channel` gönderilir. Üyenin kanaldan çıkışı için olay yok (`guildMemberRemove` yok).
-- `reaction_added` yalnız mesaj sahibine gelir; diğer tepkiler `update_message`'daki tam listenin önceki
-  anlık görüntüyle farkından çıkarılır. `addEmoji` emoji tablosu anahtarı ister; unicode → anahtar eşlemesi
-  `update_message` satırlarından öğrenilir (kalıcı tabloda `emoji` türü, `u:<anahtar>`).
-- Üyeyi kanaldan atma/yasaklama WS'te yok (yalnız PHP) → `kick`/`ban` desteklenmez.
+  kanallar için `watch_channel` gönderilir. Kanaldan çıkış `channel_member_left` (`kind`: leave/kick/ban,
+  denetim kaydı izni yoksa null) → `guildMemberRemove` (+ ban'da `guildBanAdd`; bot kendisiyse `guildDelete`).
+- Tepkiler `message_reaction` (görebildiği odalardaki her mesaj; kim, hangi emoji, eklendi mi) ile gelir.
+  Eski sunucularda `reaction_added` (yalnız mesaj sahibine) ve `update_message` farkı yedektir: 300 ms beklenir,
+  bu arada `message_reaction` görüldüyse yedek susar (çift olay yok). `addEmoji` emoji tablosu anahtarı ister;
+  unicode → anahtar eşlemesi `message_reaction` / `update_message` satırlarından öğrenilir (kalıcı tabloda
+  `emoji` türü, `u:<anahtar>`).
+- Dosya ekleri: `files` önce `host.uploadAttachments` ile yüklenir, sonra `msg_send` `data.files`. Sunucu
+  uzantıyı istemci dosya adından alır (engelli uzantı listesiyle), MIME'dan değil: uzantısız ada türden uzantı eklenir.
 - Aynı bot için ikinci WS bağlantısı diğerini düşürmez, ama `interaction_create` tüm bağlantılara gider:
   canlı denemede `autoDefer: false` + boş `interactionCreate` dinleyicisi kullanın.
 

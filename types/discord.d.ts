@@ -218,7 +218,16 @@ export class RoleSelectMenuBuilder { constructor(...a: any[]); }
 export class ChannelSelectMenuBuilder { constructor(...a: any[]); }
 export class ModalBuilder { constructor(...a: any[]); }
 export class TextInputBuilder { constructor(...a: any[]); }
-export class AttachmentBuilder { constructor(...a: any[]); }
+/** Gönderilecek dosya: yol, adres, data: adresi ya da Buffer (akış yok). Açıklama/spoiler yok sayılır. */
+export class AttachmentBuilder {
+    constructor(attachment: string | Uint8Array, data?: { name?: string; description?: string });
+    attachment: string | Uint8Array; name?: string; description?: string;
+    setFile(attachment: string | Uint8Array, name?: string): this; setName(name: string): this;
+    setDescription(d: string): this; setSpoiler(s?: boolean): this; toJSON(): any;
+}
+/** Gelen dosya eki; url Voxnup CDN adresi. */
+export class Attachment { id: Snowflake; name: string; size: number; contentType: string | null; url: string; proxyURL: string; readonly spoiler: false; }
+export type AttachmentPayload = string | Uint8Array | AttachmentBuilder | { attachment: string | Uint8Array; name?: string; contentType?: string };
 export class ContextMenuCommandBuilder { constructor(...a: any[]); }
 export class WebhookClient { constructor(...a: any[]); }
 
@@ -227,7 +236,8 @@ export type MessageOptions = string | {
     content?: string; embeds?: (EmbedBuilder | APIEmbed)[];
     /** Alıntılı yanıt (aynı odadaki mesaj). */ reply?: { messageReference: Message | Snowflake; failIfNotExists?: boolean };
     /** Yok sayılır. */ allowedMentions?: any; /** Voxnup "/tts" ile sesli okunur. */ tts?: boolean;
-    /** Desteklenmez: boş değilse hata. */ files?: any[]; components?: any[]; attachments?: any[]; poll?: any; stickers?: any[];
+    /** En çok 10 dosya, her biri 50 MB (kanal odasında "Dosya Ekle" izni). */ files?: AttachmentPayload[];
+    /** Desteklenmez: boş değilse hata. */ components?: any[]; attachments?: any[]; poll?: any; stickers?: any[];
 };
 export type InteractionReplyOptions = MessageOptions | {
     content?: string; embeds?: (EmbedBuilder | APIEmbed)[]; ephemeral?: boolean; flags?: number | string | (number | string)[];
@@ -254,27 +264,76 @@ export class ClientUser extends User {
     /** Buffer, dosya yolu, adres ya da base64; null avatarı kaldırır. */ setAvatar(a: any): Promise<this>;
     /** Desteklenmez. */ setUsername(n: string): Promise<never>;
 }
-export class Role { id: Snowflake; readonly voxnupKey: string; name: string; color: number; readonly hexColor: string; guild: Guild | null; toString(): string; }
+export class Role {
+    id: Snowflake; readonly voxnupKey: string; name: string; color: number; readonly hexColor: string; guild: Guild | null; hoist: boolean;
+    /** Voxnup rol sırası (büyük olan üstte; @everyone 0). */ readonly position: number;
+    readonly permissions: PermissionsBitField;
+    /** Önbellekteki (yüklenmiş) üyelerden bu role sahip olanlar. */ readonly members: Collection<Snowflake, GuildMember>;
+    comparePositionTo(role: Role | Snowflake): number;
+    toString(): string;
+}
+export class GuildBan { guild: Guild; user: User; reason: string | null; partial: boolean; fetch(): Promise<this>; }
 
 /** Discord sunucusu = Voxnup kanalı. */
 export class Guild {
     readonly client: Client;
     id: Snowflake; /** Voxnup kanal anahtarı. */ readonly voxnupKey: string; name: string | null; available: boolean;
+    description: string | null; joinedTimestamp: number | null; readonly joinedAt: Date | null;
+    /** Kanal bilgisi hazır olunca (ready öncesi yüklenir). */
+    readonly memberCount: number; readonly ownerId: Snowflake | null;
+    readonly afkChannelId: Snowflake | null; readonly afkChannel: TextChannel | null; readonly afkTimeout: number;
+    /** Karşılama odası */ readonly systemChannelId: Snowflake | null; readonly systemChannel: TextChannel | null;
     members: {
         cache: Collection<Snowflake, GuildMember>; readonly me: GuildMember | null;
-        /** Tek üye, yetkileri yüklü. Tüm liste (fetch()) desteklenmez. */
-        fetch(id: Snowflake | User | { user: Snowflake | User }): Promise<GuildMember>;
+        /** Üye listesi ("Kanal Bilgilerini Görüntüle" izni; sayfalar sırayla çekilir). query yüklenen listede aranır. */
+        fetch(options?: { limit?: number; query?: string; force?: boolean }): Promise<Collection<Snowflake, GuildMember>>;
+        fetch(options: { user: (Snowflake | User)[] }): Promise<Collection<Snowflake, GuildMember>>;
+        /** Tek üye: kayıt (takma ad, katılma, roller) ve yetkiler yüklü. */
+        fetch(id: Snowflake | User | { user: Snowflake | User; force?: boolean }): Promise<GuildMember>;
+        fetchMe(): Promise<GuildMember>;
+        list(options?: { limit?: number }): Promise<Collection<Snowflake, GuildMember>>;
+        kick(user: Snowflake | User | GuildMember, reason?: string): Promise<User | GuildMember>;
+        ban(user: Snowflake | User | GuildMember, options?: { reason?: string; deleteMessageSeconds?: number }): Promise<User>;
+        unban(user: Snowflake | User, reason?: string): Promise<User>;
     };
-    channels: { cache: Collection<Snowflake, TextChannel>; fetch(id: Snowflake): Promise<TextChannel> };
-    roles: { cache: Collection<Snowflake, Role>; readonly everyone: Role };
+    /** Yasaklar ("Üyeleri Engelle" izni). */
+    bans: {
+        cache: Collection<Snowflake, GuildBan>;
+        fetch(): Promise<Collection<Snowflake, GuildBan>>;
+        fetch(user: Snowflake | User | { user: Snowflake | User }): Promise<GuildBan>;
+        create(user: Snowflake | User | GuildMember, options?: { reason?: string; deleteMessageSeconds?: number }): Promise<User>;
+        remove(user: Snowflake | User, reason?: string): Promise<User>;
+    };
+    channels: {
+        cache: Collection<Snowflake, TextChannel | VoiceChannel | CategoryChannel | ThreadChannel>;
+        fetch(): Promise<Collection<Snowflake, TextChannel | VoiceChannel | CategoryChannel | ThreadChannel>>;
+        fetch(id: Snowflake): Promise<TextChannel>;
+        fetchActiveThreads(): Promise<{ threads: Collection<Snowflake, ThreadChannel>; members: Collection<Snowflake, never> }>;
+    };
+    roles: {
+        cache: Collection<Snowflake, Role>; readonly everyone: Role; readonly highest: Role;
+        fetch(): Promise<Collection<Snowflake, Role>>; fetch(id: Snowflake): Promise<Role | null>;
+    };
     commands: ApplicationCommandManager;
-    iconURL(): null; toString(): string; fetch(): Promise<this>;
+    iconURL(): string | null; bannerURL(): string | null; toString(): string;
+    /** Kanal bilgisini (odalar, roller, üye sayısı) sunucudan yeniler. */
+    fetch(): Promise<this>;
+    fetchOwner(): Promise<GuildMember>;
 }
 
 export class GuildMember {
     readonly client: Client;
-    guild: Guild; user: User; id: Snowflake; nickname: null; pending: boolean;
-    readonly displayName: string;
+    guild: Guild; user: User; id: Snowflake; /** Kanal takma adı */ nickname: string | null; pending: boolean;
+    joinedTimestamp: number | null; readonly joinedAt: Date | null;
+    readonly displayName: string; readonly displayColor: number; readonly displayHexColor: string;
+    /** Üye kaydı yüklüyse (members.fetch, olaylar) rolleri; salt okunur. */
+    readonly roles: { cache: Collection<Snowflake, Role>; readonly highest: Role; readonly hoist: Role | null; readonly color: Role | null; has(id: Snowflake | Role): boolean; resolve(id: Snowflake | Role): Role | null };
+    /** İzin + rol sırası (kanal bilgisi ve üye kaydı yüklü olmalı). */
+    readonly kickable: boolean; readonly bannable: boolean; readonly manageable: boolean; readonly moderatable: boolean;
+    /** Kanaldan atar ("Üyeleri At" izni, üst rol). */
+    kick(reason?: string): Promise<this>;
+    /** Kanaldan yasaklar ("Üyeleri Engelle" izni, üst rol). */
+    ban(options?: { reason?: string; deleteMessageSeconds?: number }): Promise<this>;
     /** Senkron. Komut gibi mesajlarda ve etkileşimlerde önceden yüklenir; değilse önce await member.fetch(). */
     readonly permissions: PermissionsBitField;
     readonly voice: VoiceState;
@@ -307,14 +366,27 @@ export class BaseChannel {
     toString(): string; fetch(): Promise<this>;
     send(o: MessageOptions): Promise<Message>;
     sendTyping(): Promise<void>;
-    messages: { cache: Collection<Snowflake, Message>; fetch(id: Snowflake): Promise<Message>; delete(id: Snowflake | Message): Promise<void> };
+    messages: {
+        cache: Collection<Snowflake, Message>;
+        /** Tek mesaj (önbellekte yoksa sunucudan). */
+        fetch(id: Snowflake | { message: Snowflake; force?: boolean }): Promise<Message>;
+        /** Geçmiş (en yeniden eskiye; limit en çok 100). Odayı görme + "Mesaj Geçmişini Oku" izni. */
+        fetch(options: { limit?: number; before?: Snowflake; after?: Snowflake; around?: Snowflake }): Promise<Collection<Snowflake, Message>>;
+        delete(id: Snowflake | Message): Promise<void>;
+    };
+    /** Kanal bilgisi yüklüyse: kategori, sıra, konu, yavaş mod. */
+    readonly parentId: Snowflake | null; readonly parent: CategoryChannel | TextChannel | null; readonly position: number; readonly topic: string | null;
+    readonly nsfw: boolean; readonly rateLimitPerUser: number;
+    /** Botun bu odadaki Voxnup izinleri (oda katmanları uygulanmış). */
+    readonly voxnupPerms: string[] | null;
     /** Sayı: bu oturumda görülen son N mesaj. */
     bulkDelete(messages: number | Message[] | Collection<Snowflake, Message> | Snowflake[]): Promise<Collection<Snowflake, Message | Snowflake>>;
     permissionsFor(member: GuildMember): PermissionsBitField;
 }
 export class TextChannel extends BaseChannel { }
-export class VoiceChannel extends BaseChannel { }
-export class ThreadChannel extends BaseChannel { parentId: Snowflake | null; readonly parent: TextChannel | null; }
+export class VoiceChannel extends BaseChannel { readonly userLimit: number; readonly joinable: boolean; readonly speakable: boolean; }
+export class CategoryChannel extends BaseChannel { readonly children: { cache: Collection<Snowflake, TextChannel | VoiceChannel> }; }
+export class ThreadChannel extends BaseChannel { readonly parent: TextChannel | null; locked: boolean; messageCount: number | null; }
 export class DMChannel extends BaseChannel { recipientId: Snowflake | null; }
 
 export class MessageMentions {
@@ -329,8 +401,8 @@ export class Message {
     id: Snowflake; /** Voxnup mesaj anahtarı. */ readonly voxnupKey: string; channelId: Snowflake; guildId: Snowflake | null;
     content: string; author: User; member: GuildMember | null; webhookId: Snowflake | null; system: boolean;
     createdTimestamp: number; editedTimestamp: number | null; tts: boolean; pinned: false; type: number;
-    mentions: MessageMentions; embeds: Embed[]; reactions: { cache: Collection<string, MessageReaction> }; components: []; attachments: Collection<Snowflake, never>; stickers: Collection<Snowflake, never>;
-    reference: null;
+    mentions: MessageMentions; embeds: Embed[]; reactions: { cache: Collection<string, MessageReaction> }; components: []; attachments: Collection<Snowflake, Attachment>; stickers: Collection<Snowflake, never>;
+    reference: { messageId: Snowflake; channelId: Snowflake; guildId: Snowflake | null } | null;
     readonly channel: TextChannel; readonly guild: Guild | null; readonly createdAt: Date; readonly editedAt: Date | null;
     readonly editable: boolean; readonly deletable: boolean; readonly partial: boolean; readonly cleanContent: string;
     inGuild(): boolean;
@@ -341,7 +413,9 @@ export class Message {
     /** Yalnız botun kendi mesajları. */
     edit(o: MessageOptions): Promise<Message>;
     delete(): Promise<this>;
-    fetch(): Promise<this>;
+    /** Kısmi mesajı sunucudan tamamlar (force: yeniden okur). */
+    fetch(force?: boolean): Promise<this>;
+    fetchReference(): Promise<Message>;
 }
 
 export class MessageReaction {
@@ -418,7 +492,7 @@ export interface ClientEvents {
     messageUpdate: [oldMessage: Message, newMessage: Message];
     /** Önbellekte yoksa kısmi (partial) mesaj. */
     messageDelete: [message: Message];
-    /** Bu oturumda görülen mesajlar ve botun eski mesajları (kısmi). */
+    /** Görebildiği odalardaki her mesaj (önbellekte yoksa mesaj kısmi; message.fetch() tamamlar). */
     messageReactionAdd: [reaction: MessageReaction, user: User, details: { type: number; burst: boolean }];
     messageReactionRemove: [reaction: MessageReaction, user: User, details: { type: number; burst: boolean }];
     presenceUpdate: [oldPresence: any, newPresence: any];
@@ -426,6 +500,11 @@ export interface ClientEvents {
     /** Bot bir kanala eklendiğinde (VoxBotMarket "Kanala ekle" / kanal ayarları). */
     guildCreate: [guild: Guild];
     guildMemberAdd: [member: GuildMember];
+    /** Ayrılma, atılma ya da yasaklanma. */
+    guildMemberRemove: [member: GuildMember];
+    guildBanAdd: [ban: GuildBan];
+    /** Bot kanaldan çıkarıldı ya da ayrıldı. */
+    guildDelete: [guild: Guild];
     /** GuildVoiceStates intent'i verilirse girişler de gelir (kanal izlenir). */
     voiceStateUpdate: [oldState: VoiceState, newState: VoiceState];
     typingStart: [typing: Typing];

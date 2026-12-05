@@ -16,6 +16,8 @@ export interface VoxUser {
     statusText?: { text: string; color: string } | null;
     /** Yalnız ses odası kullanıcı listesinde */
     voice?: { muted: boolean; deafened: boolean; serverMuted: boolean; serverDeafened: boolean };
+    /** Bot hesabı mı (olay bu bilgiyi taşıyorsa) */
+    isBot?: boolean;
     raw?: any;
 }
 
@@ -38,14 +40,26 @@ export interface VoxEmbed {
 /** Düz embed nesnesi ya da toJSON()'lu bir nesne (EmbedBuilder). */
 export type VoxEmbedLike = VoxEmbed | { toJSON(): VoxEmbed };
 
-/** Mesaj içeriği: metin ya da { content, embeds }. */
-export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[] };
+/**
+ * Gönderilecek dosya (en çok 10, her biri 50 MB; yalnız @voxnup/bot, Bot Manager desteklemez):
+ * dosya yolu (assetsDir'e göre), http(s) adresi, data: adresi, Buffer ya da
+ * { name, data | path | url | attachment, contentType, encoding: 'base64' }.
+ */
+export type VoxFileSource = string | Uint8Array | {
+    name?: string; data?: string | Uint8Array; path?: string; url?: string; attachment?: string | Uint8Array;
+    contentType?: string; encoding?: 'base64' | 'utf8';
+};
+
+/** Mesaj içeriği: metin ya da { content, embeds, files }. */
+export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[] };
 /** Yanıt içeriği: metin ya da { content, embeds, ephemeral }. ephemeral yalnız slash yanıtında anlamlıdır. */
 export type VoxReplyContent = string | { content?: string; embeds?: VoxEmbedLike[]; ephemeral?: boolean };
 
 export interface VoxSendOptions {
     /** En çok 10 embed. Kanal odasında botun "Bağlantı Yerleştir" izni gerekir. */
     embeds?: VoxEmbedLike[];
+    /** Dosya ekleri: önce REST ile yüklenir; kanal odasında "Dosya Ekle" izni gerekir. DM'de oda önceden açılmış olmalı. */
+    files?: VoxFileSource[];
 }
 
 export interface VoxReplyOptions extends VoxSendOptions {
@@ -67,6 +81,20 @@ export interface VoxMessage {
     mentionsMe: boolean;
     mentionsEveryone: boolean;
     isSelf: boolean;
+    /** Dosya ekleri (adresler herkese açık CDN bağlantısı) */
+    files: VoxFile[];
+    /** Yalnız mesaj geçmişinde: embed'ler, tepkiler, zamanlar, konu başlığı */
+    embeds: VoxEmbed[];
+    reactions: VoxReaction[];
+    /** ISO 8601 (geçmişte; canlı mesajda null) */
+    createdAt: string | null;
+    editedAt: string | null;
+    /** Konu başlığı (thread) mesajıysa ebeveyn odanın anahtarı */
+    parentRoomKey: string;
+    /** Bu mesajdan açılmış konu başlığının oda anahtarı */
+    threadRoomKey: string;
+    /** Webhook mesajıysa webhook anahtarı (gönderen 'wh-<anahtar>') */
+    webhookKey: string;
     reply(content: VoxMessageContent, options?: VoxSendOptions): Promise<VoxSendResult | null>;
     delete(): boolean;
     edit(text: string): Promise<VoxSendResult | null>;
@@ -74,6 +102,74 @@ export interface VoxMessage {
 }
 
 export interface VoxSendResult { messageKey: string; roomKey: string; }
+
+export interface VoxFile { fileId: string; name: string; size: number; contentType: string; url: string; }
+export interface VoxReaction { emoji: string; emojiKey: string; custom: string | null; count: number; userKeys: string[]; me: boolean; }
+
+// --- bot protokolü (kanallar, üyeler, mesaj geçmişi, moderasyon)
+export interface VoxChannelRole {
+    roleKey: string; name: string; color: string;
+    /** Büyük olan üstte; @everyone 0 */
+    position: number; isEveryone: boolean; hoist: boolean; perms: string[];
+}
+export interface VoxChannelRoom {
+    roomKey: string; name: string; type: 'text' | 'voice' | 'stage'; categoryKey: string; position: number;
+    topic: string; slowMode: number; nsfw: boolean; userLimit: number;
+    /** Botun bu odadaki izinleri (oda katmanları uygulanmış; view_room, send_messages, attach_files...) */
+    perms: string[];
+}
+export interface VoxChannelThread { roomKey: string; parentRoomKey: string; name: string; locked: boolean; messageCount: number; createdAt: string | null; }
+export interface VoxChannel {
+    channelKey: string; name: string; description: string; photo: string; banner: string | null;
+    ownerKey: string; isPrivate: boolean; isAgeRestricted: boolean; createdAt: string | null;
+    memberCount: number;
+    /** Botun katılma zamanı ve kanal takma adı */
+    joinedAt: string | null; nickname: string | null;
+    afkRoomKey: string | null; afkTimeout: number; welcomeRoomKey: string | null;
+    /** Botun kanal yetkileri */
+    isOwner: boolean; isAdmin: boolean; rank: number; perms: string[];
+    roles: VoxChannelRole[];
+    /** Botun rolleri (rol anahtarları) */
+    myRoles: string[];
+    categories: Array<{ categoryKey: string; name: string; position: number }>;
+    /** Yalnız botun görebildiği odalar (konu başlıkları hariç) */
+    rooms: VoxChannelRoom[];
+    /** Etkin konu başlıkları (görebildiği odalarda) */
+    threads: VoxChannelThread[];
+    raw: any;
+}
+export interface VoxMember {
+    channelKey: string; userKey: string; id: string; nickname: string; username: string;
+    channelNickname: string | null; displayName: string; photo: string;
+    isBot: boolean; isOwner: boolean; joinedAt: string | null;
+    /** Rol anahtarları (üstten alta; @everyone hariç) */
+    roles: string[];
+    /** Çevrimiçi durum (0 çevrimdışı; görünmez kullanıcı 0 görünür) */
+    status: number; statusText: any;
+    raw: any;
+}
+export interface VoxMemberPage { channelKey: string; total: number; members: VoxMember[]; /** sonraki sayfa imleci; null ise son sayfa */ next: string | null; }
+export interface VoxMessagePage {
+    roomKey: string; channelKey: string; parentRoomKey: string;
+    /** En yeniden eskiye */
+    messages: VoxMessage[];
+    hasMore: boolean;
+    /** false: odayı görüyor ama "Mesaj Geçmişini Oku" izni yok (liste boş) */
+    history: boolean;
+}
+export interface VoxBan { userKey: string; nickname: string; username: string; reason: string; moderatorKey: string; createdAt: string | null; }
+export interface VoxModerationResult { action: 'kick' | 'ban' | 'unban'; channelKey: string; userKey: string; }
+export interface VoxMemberLeft {
+    channelKey: string; userKey: string; user: VoxUser;
+    /** 'leave' | 'kick' | 'ban' — yalnız "Denetim Kaydını Görüntüle" izni olana; değilse null */
+    kind: 'leave' | 'kick' | 'ban' | null;
+    moderatorKey: string | null;
+}
+export interface VoxMemberJoined { channelKey: string; userKey: string; user: VoxUser; joinedAt: string | null; channelNickname: string | null; roles: string[]; }
+export interface VoxReactionEvent {
+    roomKey: string; channelKey: string; messageKey: string; userKey: string; user: VoxUser;
+    emoji: string; emojiKey: string; custom: string | null; added: boolean;
+}
 
 export interface VoxCommandContext {
     command: string;
@@ -310,6 +406,7 @@ export type VoxEventName =
     | 'ready' | 'message' | 'command' | 'messageEdited' | 'messageDeleted' | 'sendFailed' | 'typing'
     | 'voiceRoomJoin' | 'voiceRoomLeave' | 'joinedVoiceRoom' | 'joinRoomFailed' | 'moved' | 'kicked'
     | 'channelJoin' | 'channelUpdated' | 'addedToChannel' | 'friendRequest' | 'friendAccepted'
+    | 'memberJoined' | 'memberLeft' | 'removedFromChannel' | 'reactionAdd' | 'reactionRemove'
     | 'groupJoined' | 'groupRemoved' | 'groupMembersChanged' | 'groupUpdated' | 'presence'
     | 'memberTimedOut' | 'memberTimeoutRemoved' | 'serverError' | 'voiceLocationFound'
     | 'disconnected' | 'reconnected' | 'rawEvent' | 'stop' | 'error' | 'interaction' | 'commandsRegistered'
@@ -346,7 +443,7 @@ export declare class VoxBot {
     /** roomKey bir kullanıcı anahtarıysa özel mesaj (DM) gider. Yalnız embed'li mesaj için metin '' olabilir. */
     sendMessage(content: VoxMessageContent, roomKey: string, options?: VoxSendOptions): Promise<VoxSendResult | null>;
     sendDirectMessage(userKey: string, content: VoxMessageContent, options?: VoxSendOptions): Promise<VoxSendResult | null>;
-    editMessage(messageKey: string, text: string, roomKey: string): Promise<VoxSendResult | null>;
+    editMessage(messageKey: string, content: VoxMessageContent, roomKey: string): Promise<VoxSendResult | null>;
     /** Dönüş yalnız isteğin kuyruğa alındığını belirtir; hatalar onServerError'a düşer. */
     deleteMessage(messageKey: string): boolean;
     startTyping(roomKey: string): boolean;
@@ -378,6 +475,26 @@ export declare class VoxBot {
     /** Süreli susturma; seconds 60..604800 aralığına sıkıştırılır. Hatalar onServerError'a düşer. */
     timeoutUser(roomKey: string, userKey: string, seconds: number, reason?: string): boolean;
     removeTimeout(roomKey: string, userKey: string): boolean;
+    /** Kanaldan atar ("Üyeleri At" izni, kişiden yüksek rol; denetim kaydına yazılır). Reddederse Error. */
+    kickMember(channelKey: string, userKey: string): Promise<VoxModerationResult>;
+    /** Yasaklar (üyeyse atılır; "Üyeleri Engelle" izni, üst rol). reason en çok 255 karakter. */
+    banMember(channelKey: string, userKey: string, reason?: string): Promise<VoxModerationResult>;
+    unbanMember(channelKey: string, userKey: string): Promise<VoxModerationResult>;
+    /** Yasaklı listesi ("Üyeleri Engelle" izni). */
+    getBans(channelKey: string): Promise<VoxBan[]>;
+
+    // --- kanallar, üyeler, mesaj geçmişi (bot protokolü; Bot Manager 3.x'te henüz yok)
+    /** Botun kanalları: odalar, roller, izinler, üye sayısı. */
+    getChannels(): Promise<VoxChannel[]>;
+    getChannel(channelKey: string): Promise<VoxChannel>;
+    /** Sayfalı üye listesi ("Kanal Bilgilerini Görüntüle" izni). limit 1–1000 (100). */
+    getMembers(channelKey: string, options?: { limit?: number; after?: string; userKeys?: string[] }): Promise<VoxMemberPage>;
+    getMember(channelKey: string, userKey: string): Promise<VoxMember | null>;
+    /** Bütün sayfaları sırayla çeker. */
+    getAllMembers(channelKey: string): Promise<VoxMember[]>;
+    /** Oda geçmişi (en yeniden eskiye; limit 1–100, 50). Konu başlığı odası da olur. */
+    getMessages(roomKey: string, options?: { limit?: number; before?: string; after?: string; around?: string }): Promise<VoxMessagePage>;
+    getMessage(roomKey: string, messageKey: string): Promise<VoxMessage | null>;
 
     // --- yetkiler (sonuç 10 sn önbellekte)
     getMemberPerms(roomKey: string, userKey: string, timeoutMs?: number): Promise<VoxMemberPerms>;
@@ -448,6 +565,15 @@ export declare class VoxBot {
     onVoiceLeave?(info: { roomKey: string; reason: 'leave' | 'kicked' | 'lost' | 'disconnected' }): void;
     onVoiceSpeakChanged?(info: { roomKey: string; canSpeak: boolean }): void;
     onChannelJoin?(channelKey: string, channelName: string, user: VoxUser): void;
+    /** channelJoin'in zengin hâli (katılma zamanı, takma ad, roller, isBot) */
+    onMemberJoined?(info: VoxMemberJoined): void;
+    /** Ayrılma / atılma / yasaklanma (bot kendisi de olabilir) */
+    onMemberLeft?(info: VoxMemberLeft): void;
+    /** Bot kanaldan çıkarıldı ya da ayrıldı */
+    onRemovedFromChannel?(info: VoxMemberLeft): void;
+    /** Görebildiği odalardaki her mesaja eklenen / kaldırılan tepki */
+    onReactionAdd?(info: VoxReactionEvent): void;
+    onReactionRemove?(info: VoxReactionEvent): void;
     onAddedToChannel?(channelKey: string, channelName: string, by: VoxUser | null): void;
     onChannelUpdated?(info: { channelKey: string }): void;
     onFriendRequest?(user: VoxUser): void;

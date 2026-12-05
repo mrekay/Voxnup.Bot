@@ -4,7 +4,7 @@ Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'd
 çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
 sunucun ve araçların.
 
-> Durum: `1.0.0-beta.0`, npm'de henüz yayınlanmadı.
+> Durum: `1.0.0-beta.1`, npm'de henüz yayınlanmadı.
 
 [English](#english) aşağıda.
 
@@ -116,9 +116,22 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
   ctx.reply({ embeds: [new EmbedBuilder().setTitle('Skor').setColor('Voxnup').addFields({ name: 'Ayşe', value: '12', inline: true })] });
   ```
 - **Mesajlaşma:** `sendMessage`, `sendDirectMessage`, `editMessage`, `deleteMessage`, `startTyping`/`stopTyping`.
-- **Olaylar:** `onReady`, `onMessage`, `onInteraction`, `onAddedToChannel`, `onMemberTimedOut`, `onServerError`,
-  `onDisconnected`, `onReconnected`, `onStop`, `onError`... Ya da `bot.on('message', fn)`.
-- **Moderasyon:** `timeoutUser(roomKey, userKey, saniye, sebep)`, `removeTimeout`, `moveUser`, `kickFromRoom`, `deafenUser`.
+- **Dosya ekleri:** `sendMessage(metin, roomKey, { files: ['rapor.pdf', 'https://.../a.png', buffer, { name: 'not.txt', data: 'metin' }] })`.
+  En çok 10 dosya, her biri 50 MB; önce REST ile yüklenir (`/api/v1/uploadAttachment`), kanal odasında
+  "Dosya Ekle" izni gerekir. Göreli yollar `assetsDir`'e göredir. Gelen mesajın ekleri `msg.files`
+  (`{ name, size, contentType, url }`). Yalnız Node'da; Bot Manager botları dosya gönderemez.
+- **Kanallar, üyeler, geçmiş:** `getChannels()` / `getChannel(kanal)` (görebildiği odalar, kategoriler, konu
+  başlıkları, roller, botun izinleri, üye sayısı), `getMembers(kanal, { limit, after })` (sayfalı; "Kanal
+  Bilgilerini Görüntüle" izni), `getMember`, `getAllMembers`, `getMessages(oda, { limit, before | after | around })`
+  (en yeniden eskiye; "Mesaj Geçmişini Oku" izni), `getMessage(oda, mesaj)`.
+- **Olaylar:** `onReady`, `onMessage`, `onInteraction`, `onAddedToChannel`, `onMemberJoined`, `onMemberLeft`
+  (ayrılma/atılma/yasaklanma), `onRemovedFromChannel`, `onReactionAdd` / `onReactionRemove` (görebildiği odalardaki
+  her mesaj), `onMemberTimedOut`, `onServerError`, `onDisconnected`, `onReconnected`, `onStop`, `onError`...
+  Ya da `bot.on('message', fn)`.
+- **Moderasyon:** `timeoutUser(roomKey, userKey, saniye, sebep)`, `removeTimeout`, `moveUser`, `kickFromRoom`, `deafenUser`,
+  `kickMember(kanal, kullanıcı)`, `banMember(kanal, kullanıcı, sebep)`, `unbanMember`, `getBans(kanal)`. Atma ve
+  yasaklama arayüzdeki kurallarla aynıdır: "Üyeleri At" / "Üyeleri Engelle" izni ve kişiden yüksek rol; denetim
+  kaydına yazılır. Yetki yoksa Promise hata metniyle reddeder.
 - **Yetkiler:** `getMemberPerms(roomKey, userKey)`, `hasPerm(ctx, 'manage_messages')` (10 sn önbellek).
 - **Kalıcı hafıza:** `getState`, `setState(anahtar, değer, hemenYaz)`, `deleteState`, `stateKeys`, `saveState`.
   Dosya biçimi Bot Manager'la aynı: `states/<bot>/` klasörü olduğu gibi taşınabilir.
@@ -254,16 +267,19 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `Client`, intents, partials, `login`/`destroy`, `ready`/`clientReady`, `shard*` olayları | ✅ |
 | `messageCreate` / `messageUpdate` / `messageDelete`, `typingStart` | ✅ |
 | `interactionCreate` (yalnız slash komutları) | ✅ |
-| `guildCreate` (bot kanala eklenince), `guildMemberAdd` | ✅ |
+| `guildCreate` (bot kanala eklenince), `guildMemberAdd`, `guildMemberRemove`, `guildBanAdd`, `guildDelete` (bot çıkarılınca) | ✅ |
+| `ready` öncesi `guilds` / `channels` / `roles` önbellekleri (odalar, kategoriler, konu başlıkları) | ✅ yalnız botun görebildiği odalar |
 | `voiceStateUpdate` | ✅ `GuildVoiceStates` intent'iyle; çıkışlar her zaman, girişler kanal izlenince |
-| `messageReactionAdd` / `Remove` | ✅ bu oturumda görülen mesajlar; botun eski mesajlarına yalnız ekleme |
+| `messageReactionAdd` / `Remove` | ✅ görebildiği odalardaki her mesaj (önbellekte yoksa kısmi mesaj) |
 | `presenceUpdate` | ✅ arkadaş etkinlikleri ölçüsünde |
-| `guildMemberRemove`, `guildDelete`, `channelCreate` ... | ❌ olay yok |
+| `channelCreate`, `roleCreate`, `guildUpdate` ... | ❌ olay yok |
 | `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ |
 | `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
-| Dosya ekleri, düğmeler, seçim menüleri, modallar, anketler, çıkartmalar | ❌ (bileşenler yakında Voxnup'ın kendi özelliği olarak) |
+| `files` (yol, adres, Buffer, `AttachmentBuilder`; 10 × 50 MB), `message.attachments` | ✅ akış (stream) ❌ |
+| Düğmeler, seçim menüleri, modallar, anketler, çıkartmalar | ❌ (bileşenler yakında Voxnup'ın kendi özelliği olarak) |
 | `message.react` | ⚠️ emoji, biri onunla tepki verdikten sonra kullanılabilir |
-| `messages.fetch` (geçmiş), `pin`, `startThread` | ❌ yalnız bu oturumda görülen mesajlar `fetch(id)` ile |
+| `messages.fetch({ limit, before, after, around })`, `messages.fetch(id)`, `message.fetch()`, `fetchReference` | ✅ en çok 100 |
+| `pin`, `startThread` | ❌ |
 | `SlashCommandBuilder`: string/integer/number/boolean/user/role/channel, choices, min/max, uzunluk | ✅ |
 | Alt komutlar, otomatik tamamlama, mentionable/attachment seçenekleri, bağlam menüleri | ❌ |
 | `setDefaultMemberPermissions` | ✅ Voxnup'ta tek izne çevrilir |
@@ -272,7 +288,10 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `options.getString/Integer/Number/Boolean/User/Member/Role/Channel` | ✅ |
 | `PermissionFlagsBits`, `PermissionsBitField`, `member.permissions`, `memberPermissions` | ✅ Voxnup kanal izinlerinden |
 | `member.timeout` (60 sn–7 gün), `voice.setChannel` / `disconnect` / `setMute` / `setDeaf` | ✅ |
-| `member.kick` / `ban`, roller, takma ad, üye/rol/kanal listesi çekme, `guild.memberCount` | ❌ |
+| `member.kick` / `ban`, `members.kick/ban/unban`, `guild.bans` (`fetch`, `create`, `remove`), `kickable` / `bannable` | ✅ |
+| `members.fetch()` (liste, sayfalar sırayla), `member.roles` (salt okunur), `joinedAt`, takma ad, `guild.memberCount` / `ownerId` | ✅ |
+| `roles.cache` (`position`, `permissions`, `hoist`), `channel.parent` / `position` / `topic` | ✅ |
+| Rol verme/alma, takma ad değiştirme, oda/rol oluşturma ve düzenleme, denetim kaydı | ❌ |
 | `user.setPresence` / `setActivity` / `setStatus` / `setAvatar` | ✅ |
 | `Collection`, biçimlendiriciler (`bold`, `time`...), `Colors`, enum'lar, `SnowflakeUtil` | ✅ |
 | `@discordjs/voice`, `WebhookClient`, `ShardingManager` | ❌ (ses için `client.voxnup.voice`) |
@@ -334,7 +353,9 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   Guild = Voxnup channel, channel = Voxnup room. Supported: Client and its core events, caches, Message, embeds,
   SlashCommandBuilder + REST/Routes deploy scripts, ChatInputCommandInteraction (reply/defer/edit/followUp,
   ephemeral), PermissionsBitField mapped from Voxnup permissions, timeout, voice move/disconnect, presence,
-  Collection and formatters. Unsupported APIs (components, files, subcommands, kick/ban, member lists...) throw
+  Collection and formatters, guild/channel/role caches filled before `ready`, `members.fetch()`, `messages.fetch()`,
+  kick/ban/bans, `guildMemberRemove`, file attachments (`files`, `AttachmentBuilder`). Unsupported APIs
+  (components, subcommands, role editing...) throw
   `Voxnup'ta henüz desteklenmiyor: …`. The Discord token is ignored; credentials come from
   `'voxnup.<apiKey>.<token>'`, `new Client({ voxnup: { apiKey, token } })` or `VOXNUP_API_KEY` / `VOXNUP_TOKEN`.
   IDs are deterministic 19-digit snowflakes derived from Voxnup keys (type-tagged SHA-1), persisted under

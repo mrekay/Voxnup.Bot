@@ -216,7 +216,7 @@ test('ses: member.voice.setChannel / disconnect → move_user / kick_from_room',
     assert.equal(last(server, 'kick_from_room').user_id, 'u2');
 });
 
-test('gönderim hatası DiscordAPIError olarak reddedilir; boş mesaj ve dosya eki açık hata', async (t) => {
+test('gönderim hatası DiscordAPIError olarak reddedilir; boş mesaj ve bulunamayan dosya açık hata', async (t) => {
     const out = [];
     const { client, server } = await setup(t, {
         before: (c) => c.on('messageCreate', async (m) => {
@@ -231,7 +231,7 @@ test('gönderim hatası DiscordAPIError olarak reddedilir; boş mesaj ve dosya e
     await settle(client, 200);
     assert.equal(out[0], 'DiscordAPIError: Bu odada mesaj gönderme yetkin yok.');
     assert.match(out[1], /boş mesaj/);
-    assert.match(out[2], /Voxnup'ta henüz desteklenmiyor: Dosya eki gönderme \(files\)/);
+    assert.equal(out[2], 'DiscordAPIError: Dosya bulunamadı: a.png');
 });
 
 test('message.delete / channel.bulkDelete → msg_delete', async (t) => {
@@ -279,7 +279,7 @@ test('EmbedBuilder → gerçek Voxnup embed\'i (renk, alanlar, zaman, işaret ç
     assert.equal(e.url, 'https://voxnup.com');
     assert.equal(e.color, Colors.Blurple);
     assert.equal(e.author.name, 'Yazar');
-    assert.deepEqual(e.fields, [{ name: 'Yazan', value: '@ayse', inline: true }, { name: 'Oda', value: '#oda', inline: true }]);
+    assert.deepEqual(e.fields, [{ name: 'Yazan', value: '@ayse', inline: true }, { name: 'Oda', value: '#genel', inline: true }]); // oda adı kanal bilgisinden
     assert.equal(e.image.url, 'https://cdn.voxnup.com/x.png');
     assert.equal(e.footer.text, 'alt bilgi');
     assert.equal(e.timestamp, new Date(0).toISOString());
@@ -351,7 +351,7 @@ test('desteklenmeyen komut özellikleri ve bileşenler açık Türkçe hata veri
     assert.throws(() => new SlashCommandBuilder().addStringOption((o) => o.setName('a').setDescription('a').setAutocomplete(true)), PREFIX_RE);
     assert.throws(() => Discord.toVoxnupCommand({ name: 'x', description: 'x', options: [{ type: 1, name: 'alt', description: 'alt' }] }), PREFIX_RE);
     assert.throws(() => Discord.toVoxnupCommand({ name: 'x', type: 2 }), PREFIX_RE);
-    for (const C of ['ButtonBuilder', 'ActionRowBuilder', 'StringSelectMenuBuilder', 'ModalBuilder', 'AttachmentBuilder', 'WebhookClient']) {
+    for (const C of ['ButtonBuilder', 'ActionRowBuilder', 'StringSelectMenuBuilder', 'ModalBuilder', 'WebhookClient']) {
         assert.throws(() => new Discord[C](), (e) => e.code === 'VOXNUP_UNSUPPORTED' && PREFIX_RE.test(e.message), C);
     }
     assert.match((() => { try { new Discord.ButtonBuilder(); } catch (e) { return e.message; } })(), /yakında Voxnup'ın kendi özelliği/);
@@ -617,8 +617,8 @@ test('desteklenmeyen API\'ler "Voxnup\'ta henüz desteklenmiyor: …" ile redded
         before: (c) => c.on('messageCreate', async (m) => {
             if (m.author.bot) return;
             const calls = [
-                () => m.react('🎉'), () => m.channel.messages.fetch({ limit: 10 }), () => m.member.kick(), () => m.member.ban(),
-                () => m.guild.members.fetch(), () => m.pin(), () => m.member.roles, () => m.guild.memberCount,
+                () => m.react('🎉'), () => m.guild.members.search({ query: 'a' }), () => m.member.setNickname('x'), () => m.guild.fetchAuditLogs(),
+                () => m.guild.members.prune(), () => m.pin(), () => m.guild.invites, () => m.guild.rulesChannel,
                 () => m.channel.send({ components: [{}] }), () => c.user.setUsername('x'),
             ];
             for (const f of calls) {
@@ -630,7 +630,7 @@ test('desteklenmeyen API\'ler "Voxnup\'ta henüz desteklenmiyor: …" ile redded
     await settle(client, 150);
     assert.equal(out.length, 10);
     for (const msg of out) assert.match(msg, /^Voxnup'ta henüz desteklenmiyor: /);
-    assert.match(out[2], /member\.voice\.disconnect/);
+    assert.match(out[1], /members\.fetch\(\{ query \}\)/);
 });
 
 test('Collection yardımcıları', () => {
@@ -659,7 +659,7 @@ test('formatters Discord ile aynı çıktıyı verir', () => {
 });
 
 // ================================================================== tepkiler
-test('tepkiler: önbellekteki mesajda add/remove farkı, eski bot mesajında reaction_added, react() öğrenilen emojiyle', async (t) => {
+test('tepkiler (eski sunucu, message_reaction yok): update_message farkı, reaction_added, react() öğrenilen emojiyle', async (t) => {
     const ev = [];
     let ownMsg;
     const { client, server } = await setup(t, {
@@ -674,13 +674,14 @@ test('tepkiler: önbellekteki mesajda add/remove farkı, eski bot mesajında rea
     await settle(client, 150);
     // Bilinmeyen emoji: açık hata
     await assert.rejects(ownMsg.react('👍'), PREFIX_RE);
+    // Eski yol yeni sunucunun message_reaction'ını kısa süre bekler (çift olay olmasın).
     server.userReact('Q1', 'r1', 'u2', 'e1', '👍');
-    await settle(client);
+    await settle(client, 400);
     server.userReact('Q1', 'r1', 'u2', 'e1', '👍');
-    await settle(client);
+    await settle(client, 400);
     // Önbellekte olmayan (eski) bot mesajı: yalnız sahibine gelen reaction_added
     server.broadcast({ operation: 'reaction_added', data: { room_id: 'r1', channel_key: 'g1', message_id: 'OLD1', emoji: '🎉', custom: null, user: { key: 'u1', nickname: 'Ayşe' } } });
-    await settle(client);
+    await settle(client, 400);
     assert.deepEqual(ev, [
         ['add', '👍', 'Q1', false, 'u2'],
         ['rem', '👍', 'Q1', 'u2'],
@@ -693,6 +694,171 @@ test('tepkiler: önbellekteki mesajda add/remove farkı, eski bot mesajında rea
     await settle(client);
     assert.equal(ownMsg.reactions.cache.first().count, 1);
     assert.equal(ownMsg.reactions.cache.first().me, true);
+});
+
+// ================================================================== bot protokolü (kanallar, üyeler, geçmiş, moderasyon)
+test('ready öncesi kanallar dolu: odalar, kategoriler, roller, memberCount, ownerId, kendi üye kaydı', async (t) => {
+    const { client } = await setup(t);
+    const g = client.guilds.cache.find((x) => x.voxnupKey === 'g1');
+    assert.ok(g, 'g1 önbellekte');
+    assert.equal(g.name, 'Lonca');
+    assert.equal(g.memberCount, 3);
+    assert.equal(g.ownerId, uid(client, 'owner1'));
+    const text = g.channels.cache.find((c) => c.voxnupKey === 'r1');
+    const voice = g.channels.cache.find((c) => c.voxnupKey === 'v1');
+    const cat = g.channels.cache.find((c) => c.voxnupKey === 'cat1');
+    const thread = client.channels.cache.find((c) => c.voxnupKey === 't1');
+    assert.deepEqual([text.type, text.name, text.topic, text.position, text.parentId], [ChannelType.GuildText, 'genel', 'konu', 0, cat.id]);
+    assert.deepEqual([voice.type, voice.userLimit, voice.joinable], [ChannelType.GuildVoice, 10, true]);
+    assert.equal(cat.type, ChannelType.GuildCategory);
+    assert.deepEqual(cat.children.cache.map((c) => c.voxnupKey).sort(), ['r1', 'v1']);
+    assert.deepEqual([thread.isThread(), thread.parentId, thread.messageCount], [true, text.id, 2]);
+    const mod = g.roles.cache.find((r) => r.name === 'Mod');
+    assert.deepEqual([mod.position, mod.hoist, mod.hexColor], [5, true, '#ff0000']);
+    assert.ok(mod.permissions.has(F.KickMembers) && mod.permissions.has(F.BanMembers) && !mod.permissions.has(F.ManageMessages));
+    assert.equal(g.roles.everyone.position, 0);
+    assert.equal(g.roles.highest, mod);
+    const me = g.members.me;
+    assert.ok(me.roles.cache.has(mod.id) && me.roles.cache.has(g.id));
+    assert.equal(me.roles.highest, mod);
+    assert.ok(me.permissions.has(F.KickMembers));
+});
+
+test('members.fetch(): sayfalı liste, tek üye kaydı (takma ad, katılma, roller), kickable', async (t) => {
+    const { client, server } = await setup(t);
+    server.proto.members.push(...Array.from({ length: 1205 }, (_, i) => ({ user_id: 'x' + i, nickname: 'X' + i, username: 'x' + i, display_name: 'X' + i,
+        channel_nickname: null, photo: '', is_bot: false, is_owner: false, joined_at: null, roles: [], status: 0, status_text: '' })));
+    const g = client.guilds.cache.find((x) => x.voxnupKey === 'g1');
+    const all = await g.members.fetch();
+    assert.equal(all.size, 1208);
+    assert.equal(sent(server, 'channel_members_get').length, 2, '1000 + 208');
+    assert.equal(g.memberCount, 1208);
+    const zar = all.get(uid(client, BOT_KEY));
+    assert.equal(zar.displayName, 'Zarcı');
+    const sahip = all.get(uid(client, 'owner1'));
+    assert.equal(sahip.joinedAt.toISOString(), '2025-01-01T00:00:00.000Z');
+    assert.equal(sahip.kickable, false, 'sahip atılamaz');
+    const x1 = all.get(uid(client, 'x1'));
+    assert.equal(x1.kickable, true);
+    assert.equal(x1.bannable, true);
+    // query: yüklenen listede arama
+    const found = await g.members.fetch({ query: 'x12' });
+    assert.ok(found.size >= 1 && found.every((m) => m.user.username.startsWith('x12')));
+    // tek üye: yetki + kayıt
+    const one = await g.members.fetch(uid(client, BOT_KEY));
+    assert.deepEqual(one.roles.cache.map((r) => r.name).sort(), ['@everyone', 'Mod']);
+    server.proto.denyMembers = true;
+    await assert.rejects(g.members.fetch({ force: true, limit: 5 }), (e) => e.name === 'DiscordAPIError' && /Kanal Bilgilerini Görüntüle/.test(e.message));
+});
+
+test('channel.messages.fetch: limit/before, tek mesaj, ekler ve tepkiler; message.fetch()', async (t) => {
+    const { client } = await setup(t);
+    const ch = client.channels.cache.find((c) => c.voxnupKey === 'r1');
+    const list = await ch.messages.fetch({ limit: 2 });
+    assert.deepEqual(list.map((m) => m.content), ['en yeni', 'dosyalı']);
+    const [a, b] = [list.first(), list.at(1)];
+    assert.equal(a.author.username, 'ayse');
+    assert.equal(a.createdAt.toISOString(), '2026-06-01T00:05:00.000Z');
+    assert.equal(a.reactions.cache.first().count, 1);
+    assert.equal(b.attachments.first().name, 'resim.png');
+    assert.equal(b.attachments.first().url, 'https://cdn.example/attachments/r1?i=x');
+    assert.equal(b.attachments.first().contentType, 'image/png');
+    assert.equal(b.author.id, client.user.id);
+    const older = await ch.messages.fetch({ before: b.id, limit: 10 });
+    assert.deepEqual(older.map((m) => m.content), ['üç', 'iki', 'bir']);
+    const one = await ch.messages.fetch(older.first().id);
+    assert.equal(one, older.first(), 'önbellekten');
+    const fresh = await ch.messages.fetch({ message: older.first().id, force: true });
+    assert.equal(fresh.content, 'üç');
+    assert.ok(ch.messages.cache.size >= 5);
+});
+
+test('kick / ban / unban / bans.fetch; guildMemberRemove ve guildBanAdd; bot çıkarılınca guildDelete', async (t) => {
+    const ev = [];
+    const { client, server } = await setup(t, {
+        client: { intents: [...INTENTS, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildModeration] },
+        before: (c) => {
+            c.on('guildMemberRemove', (m) => ev.push(['remove', m.user.voxnupKey, m.guild.voxnupKey]));
+            c.on('guildBanAdd', (b) => ev.push(['banAdd', b.user.voxnupKey]));
+            c.on('guildDelete', (g) => ev.push(['guildDelete', g.voxnupKey]));
+        },
+    });
+    const g = client.guilds.cache.find((x) => x.voxnupKey === 'g1');
+    const user1 = await g.members.fetch(uid(client, 'user1'));
+    await user1.kick('kural');
+    assert.deepEqual(last(server, 'channel_member_kick'), { channel_key: 'g1', user_id: 'user1', req_id: last(server, 'channel_member_kick').req_id });
+    await settle(client);
+    assert.deepEqual(ev.shift(), ['remove', 'user1', 'g1']);
+    assert.equal(g.memberCount, 2);
+    assert.equal(g.members.cache.has(uid(client, 'user1')), false);
+    await assert.rejects(g.members.kick(uid(client, 'owner1')), (e) => e.name === 'DiscordAPIError' && /yetkiniz yok/.test(e.message));
+    await g.members.ban(uid(client, 'u1'), { reason: 'spam', deleteMessageSeconds: 60 });
+    assert.equal(last(server, 'channel_member_ban').reason, 'spam');
+    const bans = await g.bans.fetch();
+    assert.deepEqual(bans.map((b) => [b.user.voxnupKey, b.reason]), [['u1', 'spam']]);
+    assert.equal((await g.bans.fetch(uid(client, 'u1'))).reason, 'spam');
+    await g.bans.remove(uid(client, 'u1'));
+    assert.equal(last(server, 'channel_member_unban').user_id, 'u1');
+    await assert.rejects(g.bans.fetch(uid(client, 'u1')), (e) => e.code === 'UnknownBan');
+    // atılan üye (kanal üyesi değilse olay yok); başka biri yasaklanınca guildMemberRemove + guildBanAdd
+    server.broadcast({ operation: 'channel_member_left', data: { channel_key: 'g1', user_id: 'u9', user: { uid: 'u9', nickname: 'Dokuz' }, kind: 'ban', moderator_id: 'owner1' } });
+    await settle(client);
+    assert.deepEqual(ev.splice(0), [['remove', 'u9', 'g1'], ['banAdd', 'u9']]);
+    // bot kanaldan çıkarıldı
+    server.broadcast({ operation: 'channel_member_left', data: { channel_key: 'g1', user_id: BOT_KEY, kind: 'kick' } });
+    await settle(client);
+    assert.deepEqual(ev, [['guildDelete', 'g1']]);
+    assert.equal(client.guilds.cache.has(g.id), false);
+});
+
+test('dosya eki: channel.send({ files }) ve AttachmentBuilder; yükleme hatası DiscordAPIError', async (t) => {
+    const dir = tmpDir();
+    fs.writeFileSync(path.join(dir, 'rapor.txt'), 'rapor içeriği');
+    const { client, server } = await setup(t, { voxnup: { assetsDir: dir } });
+    const ch = client.channels.cache.find((c) => c.voxnupKey === 'r1');
+    const m = await ch.send({ content: 'ekler', files: ['rapor.txt', new Discord.AttachmentBuilder(Buffer.from('abc'), { name: 'veri.bin' }), { attachment: Buffer.from('x'), name: 'a.png' }] });
+    assert.equal(m.content, 'ekler');
+    const up = server.uploads[0];
+    assert.equal(up.room, 'r1');
+    assert.deepEqual(up.files.map((f) => [f.name, f.contentType]), [['rapor.txt', 'text/plain'], ['veri.bin', 'application/octet-stream'], ['a.png', 'image/png']]);
+    assert.deepEqual(last(server, 'msg_send').data.files.map((f) => f.file_name_real), ['rapor.txt', 'veri.bin', 'a.png']);
+    // yalnız dosya (metinsiz)
+    await ch.send({ files: [new Discord.AttachmentBuilder(Buffer.from('z')).setName('z.txt')] });
+    assert.equal(server.uploads[1].files[0].name, 'z.txt');
+    server.uploads.length = 0;
+    const yasak = client._channel('yasak', { guildKey: 'g1' });
+    await assert.rejects(yasak.send({ files: [Buffer.from('a')] }), (e) => e.name === 'DiscordAPIError' && /yetkiniz yok/.test(e.message));
+    // gelen mesajın ekleri (canlı new_message files alanı)
+    let got;
+    client.on('messageCreate', (x) => { if (!x.author.bot) got = x; });
+    server.broadcast(userMessage('bak', { files: [{ file_id: 'z9', file_name_real: 'foto.jpg', file_size: 5, file_type: 'image/jpeg', url: 'https://cdn.example/f' }] }));
+    await settle(client);
+    assert.deepEqual([got.attachments.size, got.attachments.first().name, got.attachments.first().url], [1, 'foto.jpg', 'https://cdn.example/f']);
+});
+
+test('tepkiler (yeni sunucu): message_reaction kim/ne bilgisiyle; update_message farkı çift olay üretmez', async (t) => {
+    const ev = [];
+    const { client, server } = await setup(t, {
+        client: { intents: [...INTENTS, GatewayIntentBits.GuildMessageReactions] },
+        before: (c) => {
+            c.on('messageReactionAdd', (r, u) => ev.push(['add', r.emoji.name, r.message.voxnupKey, u.voxnupKey]));
+            c.on('messageReactionRemove', (r, u) => ev.push(['rem', r.emoji.name, r.message.voxnupKey, u.voxnupKey]));
+        },
+    });
+    server.broadcast(userMessage('oy', { message_key: 'Q2' }));
+    await settle(client);
+    const rx = (added) => ({ operation: 'message_reaction', data: { room_id: 'r1', channel_key: 'g1', message_id: 'Q2', user_id: 'u2',
+        user: { id: 'u2', nickname: 'Mehmet', username: 'mehmet', is_bot: false }, emoji: '👍', emoji_key: 'e1', custom: null, added } });
+    server.userReact('Q2', 'r1', 'u2', 'e1', '👍'); // update_message (önce)
+    server.broadcast(rx(true));                     // sonra message_reaction
+    await settle(client, 400);
+    server.userReact('Q2', 'r1', 'u2', 'e1', '👍');
+    server.broadcast(rx(false));
+    // eski (önbellekte olmayan) mesaja tepki: kısmi mesaj
+    server.broadcast({ operation: 'message_reaction', data: { room_id: 'r1', channel_key: 'g1', message_id: 'ESKI', user_id: 'u3', user: { id: 'u3' }, emoji: '🎉', emoji_key: 'e2', custom: null, added: true } });
+    await settle(client, 400);
+    assert.deepEqual(ev, [['add', '👍', 'Q2', 'u2'], ['rem', '👍', 'Q2', 'u2'], ['add', '🎉', 'ESKI', 'u3']]);
+    assert.equal(client._emojiKeys.get('🎉'), 'e2', 'emoji anahtarı öğrenildi');
 });
 
 // ================================================================== kimlik eşlemesi
@@ -719,7 +885,7 @@ test('kimlik eşlemesi: belirlenimci 19 haneli snowflake, tür etiketi, kalıcı
     const c2 = new Client({ intents: INTENTS, voxnup: server.botOptions({ stateDir }) });
     t.after(() => c2.destroy());
     await c2.login();
-    assert.deepEqual(c2.guilds.cache.map((g) => [g.voxnupKey, g.name]).sort(), [['g1', null], ['g2', 'Oyun']]);
+    assert.deepEqual(c2.guilds.cache.map((g) => [g.voxnupKey, g.name]).sort(), [['g1', 'Lonca'], ['g2', 'Oyun']]);
     const room = c2.channels.cache.find((c) => c.voxnupKey === 'r1');
     assert.equal(room.guild.voxnupKey, 'g1');
     assert.equal((await c2.users.fetch(u)).username, 'ayse');
