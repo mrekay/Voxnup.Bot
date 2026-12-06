@@ -303,6 +303,35 @@ test('P1 ek: deleteMessages, clearReactions, getReactionUsers, searchMembers, ge
     });
 });
 
+test('v1 olayları: message.deleted_bulk, reaction.cleared, presence.updated, automod.triggered, audit.created', async () => {
+    await withBot(async (bot, server) => {
+        const deletes = [];
+        bot.on('messageDeleted', (x) => deletes.push(x));
+        const bulk = nextEvent(bot, 'messagesDeleted');
+        server.event('message.deleted_bulk', { message_ids: ['m1', 'm2'], room_id: 'r1', channel_id: 'g1' });
+        assert.deepEqual(await bulk, { roomKey: 'r1', channelKey: 'g1', messageKeys: ['m1', 'm2'] });
+        const cleared = nextEvent(bot, 'reactionsCleared');
+        server.event('reaction.cleared', { message_id: 'm3', room_id: 'r1', channel_id: 'g1', emoji: null });
+        assert.equal((await cleared).messageKey, 'm3');
+        const pres = nextEvent(bot, 'presenceUpdate');
+        server.event('presence.updated', { user_id: 'u2', status: 'idle', activity: { type: 'playing', text: 'Satranç' } });
+        assert.deepEqual(await pres, { userKey: 'u2', status: 'idle', activity: { type: 'playing', text: 'Satranç' } });
+        const am = nextEvent(bot, 'automodTrigger');
+        server.event('automod.triggered', { channel_id: 'g1', room_id: 'r1', user_id: 'u2', rule: { id: 'k1', name: 'Küfür', type: 'keyword' }, matched: 'kötü',
+            action: { blocked: true, timeout_seconds: 60, alert: false }, kind: 'message', content: 'çok kötü' });
+        const x = await am;
+        assert.equal(x.rule.name, 'Küfür');
+        assert.deepEqual(x.action, { blocked: true, timeoutSeconds: 60, alert: false });
+        const au = nextEvent(bot, 'auditLogEntry');
+        server.event('audit.created', { channel_id: 'g1', entry: { type: 'member_kicked', type_code: 3, user_id: 'u1', target_user_id: 'u2', reason: 'kural', data: {}, created_at: '2026-12-06T10:00:00.000Z' } });
+        const [entry, meta] = await au;
+        assert.equal(entry.type, 'member_kicked');
+        assert.equal(entry.targetUserKey, 'u2');
+        assert.equal(meta.channelKey, 'g1');
+        assert.equal(deletes.length, 2, 'toplu silme eski onMessageDeleted olayına mesaj başına düşer');
+    }, { bot: { intents: ['messages', 'reactions', 'presence', 'moderation'] } });
+});
+
 test('resume: hello {resume} ile oturum sürer, kaçan olaylar özgün seq ile gelir; olmazsa yeni oturum', async () => {
     let readies = 0;
     const texts = [];

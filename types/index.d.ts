@@ -431,7 +431,8 @@ export type VoxEventName =
     | 'disconnected' | 'reconnected' | 'rawEvent' | 'stop' | 'error' | 'interaction' | 'commandsRegistered'
     | 'voiceReady' | 'voiceFailed' | 'voiceStart' | 'voiceEnd' | 'voiceLeave' | 'voiceSpeakChanged'
     | 'component' | 'modalSubmit' | 'autocomplete' | 'memberUpdated' | 'voiceStateUpdate' | 'threadCreate' | 'threadUpdate'
-    | 'threadDelete' | 'pinUpdate' | 'commandsChanged' | 'channelInfo' | 'interactionUnknown';
+    | 'threadDelete' | 'pinUpdate' | 'commandsChanged' | 'channelInfo' | 'interactionUnknown'
+    | 'messagesDeleted' | 'reactionsCleared' | 'presenceUpdate' | 'automodTrigger' | 'auditLogEntry' | 'stageUpdate';
 
 // ------------------------------------------------------------------ Bot API v1
 /** v1 hatası (ops.md §3). code ör. 'missing_permission', 'hierarchy', 'not_found', 'rate_limited', 'not_supported'. */
@@ -450,6 +451,8 @@ export interface VoxApiInfo {
     protocol: 0 | 1;
     sessionId: string | null;
     botApiMinor: number | null;
+    /** Geliştirici kaydı (developer.voxnup.com) ve onaylı Bot Market ilanı; kayıt yoksa null. */
+    application: { id: string; ownerKey: string; marketSlug: string | null } | null;
     intents: string[];
     capabilities: { ops: string[]; events: string[]; features: string[] } | null;
     limits: Record<string, any> | null;
@@ -802,6 +805,18 @@ export declare class VoxBot {
     onThreadUpdate?(thread: VoxThread): void;
     onThreadDelete?(info: { threadKey: string; parentRoomKey: string; channelKey: string }): void;
     onPinUpdate?(info: { channelKey: string; roomKey: string; messageKey: string; pinned: boolean }): void;
+    /** Toplu silme (Bot API v1; eski onMessageDeleted de mesaj başına çağrılır). */
+    onMessagesDeleted?(info: { roomKey: string; channelKey: string; messageKeys: string[] }): void;
+    /** Tepkiler temizlendi (emoji null: hepsi). */
+    onReactionsCleared?(info: { roomKey: string; channelKey: string; messageKey: string; emoji: { name: string | null; id: string | null } | null }): void;
+    /** Başkasının durumu (intents'te 'presence'; ayrıcalıklı). */
+    onPresenceUpdate?(p: { userKey: string; status: 'online' | 'idle' | 'dnd' | 'offline'; activity: { type: 'playing' | 'listening' | 'custom'; text: string; icon_url?: string } | null }): void;
+    /** AutoMod tetiklendi (intents'te 'moderation'). */
+    onAutomodTrigger?(x: { channelKey: string; roomKey: string; userKey: string; rule: { id: string; name: string; type: string } | null; matched: string; action: { blocked: boolean; timeoutSeconds: number; alert: boolean }; kind: string | null; content: string }): void;
+    /** Yeni denetim kaydı (intents'te 'moderation'; "Denetim Kaydını Görüntüle"). */
+    onAuditLogEntry?(entry: { type: string; typeCode: number; userKey: string | null; targetUserKey: string | null; reason: string; data: Record<string, any>; createdAt: string | null }, info: { channelKey: string }): void;
+    /** Sahne konuşmacıları / el kaldıranlar değişti. */
+    onStageUpdate?(x: { roomKey: string; channelKey: string; speakers: string[]; raisedHands: string[] }): void;
     onCommandsChanged?(info: { channelKey: string }): void;
     onChannelInfo?(channel: VoxChannel): void;
 

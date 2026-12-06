@@ -62,10 +62,10 @@ class DiscordV1Fake extends FakeV1 {
 async function setup(t, o = {}) {
     const server = await new (o.Server || DiscordV1Fake)().listen();
     if (o.setupServer) o.setupServer(server);
-    const client = new Client({ intents: INTENTS, voxnup: server.botOptions({ stateDir: tmpDir() }) });
+    const client = new Client(Object.assign({ intents: INTENTS, voxnup: server.botOptions({ stateDir: tmpDir() }) }, o.clientOptions || {}));
     const warns = [];
     client.on('warn', (w) => warns.push(w));
-    client.on('error', () => { });
+    client.on('error', (e) => { if (process.env.DBG) console.log('HATA', e); });
     if (o.before) o.before(client, server);
     t.after(async () => { await client.destroy().catch(() => { }); await server.close(); });
     await client.login();
@@ -501,6 +501,45 @@ test('v1: bulkDelete tek istek (message.delete_bulk), reactions.removeAll / remo
     assert.equal(emojis.first().url, 'https://cdn.voxnup.com/channel-media/em1');
     assert.match(emojis.first().toString(), /^<:kedi:\d+>$/);
     assert.equal(client.emojis.cache.size, 1);
+});
+
+test('v1 olayları: messageDeleteBulk, messageReactionRemoveAll/Emoji, presenceUpdate, autoModerationActionExecution, guildAuditLogEntryCreate', async (t) => {
+    const got = {};
+    const on = (c, ev) => c.on(ev, (...a) => { got[ev] = a; });
+    let helloIntents = null;
+    const { server, client } = await setup(t, {
+        before: (c, srv) => {
+            for (const ev of ['messageDelete', 'messageDeleteBulk', 'messageReactionRemoveAll', 'messageReactionRemoveEmoji', 'presenceUpdate', 'autoModerationActionExecution', 'guildAuditLogEntryCreate']) on(c, ev);
+            srv.on('action', (e) => { if (e.action === 'hello') helloIntents = e.data.intents; });
+        },
+        clientOptions: { intents: [...INTENTS, GatewayIntentBits.GuildPresences, GatewayIntentBits.AutoModerationExecution] },
+    });
+    assert.ok(helloIntents.includes('presence') && helloIntents.includes('moderation'), 'ayrıcalıklı intentler hello içinde');
+    server.event('message.deleted_bulk', { message_ids: ['m1', 'm2'], room_id: 'r1', channel_id: 'g1' });
+    server.event('reaction.cleared', { message_id: 'm3', room_id: 'r1', channel_id: 'g1', emoji: null });
+    server.event('reaction.cleared', { message_id: 'm3', room_id: 'r1', channel_id: 'g1', emoji: { name: '👍', id: null } });
+    server.event('presence.updated', { user_id: 'u2', status: 'dnd', activity: { type: 'listening', text: 'Müzik' } });
+    server.event('automod.triggered', { channel_id: 'g1', room_id: 'r1', user_id: 'u2', rule: { id: 'k1', name: 'Küfür', type: 'keyword' }, matched: 'kötü',
+        action: { blocked: false, timeout_seconds: 300, alert: true }, kind: 'message', content: 'çok kötü' });
+    server.event('audit.created', { channel_id: 'g1', entry: { type: 'member_kicked', type_code: 3, user_id: 'u1', target_user_id: 'u2', reason: 'kural', data: {}, created_at: '2026-12-06T10:00:00.000Z' } });
+    for (let i = 0; i < 50 && !got.guildAuditLogEntryCreate; i++) await sleep(20);
+    assert.equal(got.messageDelete, undefined, 'toplu silmede tek tek messageDelete yok');
+    const [bulk, ch] = got.messageDeleteBulk;
+    assert.equal(bulk.size, 2);
+    assert.equal(ch.id, client._ids.id('channel', 'r1'));
+    assert.ok(got.messageReactionRemoveAll);
+    assert.equal(got.messageReactionRemoveEmoji[0].emoji.name, '👍');
+    const [, pres] = got.presenceUpdate;
+    assert.equal(pres.status, 'dnd');
+    assert.equal(pres.activities[0].type, 2);
+    const [ex] = got.autoModerationActionExecution;
+    assert.equal(ex.action.type, 3);
+    assert.equal(ex.action.metadata.durationSeconds, 300);
+    assert.equal(ex.content, 'çok kötü');
+    assert.equal(ex.guild.id, client._ids.id('guild', 'g1'));
+    const [entry, guild] = got.guildAuditLogEntryCreate;
+    assert.equal(guild.id, client._ids.id('guild', 'g1'));
+    assert.equal(entry.reason, 'kural');
 });
 
 test('v0 (eski sunucu): bileşenler, alt komutlar ve v1 yönetim işlemleri açık Türkçe hata verir', async (t) => {

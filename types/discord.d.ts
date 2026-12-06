@@ -682,6 +682,15 @@ export class MessageReaction {
         fetch(options?: { limit?: number }): Promise<Collection<Snowflake, User>>;
     };
 }
+/** AutoMod tetiklenmesi. action.type: 1 BlockMessage, 2 SendAlertMessage, 3 Timeout (metadata.durationSeconds). */
+export class AutoModerationActionExecution {
+    guild: Guild; userId: Snowflake; ruleId: Snowflake | null; ruleTriggerType: string | null; channelId: Snowflake | null;
+    messageId: null; alertSystemMessageId: null; content: string; matchedKeyword: string | null; matchedContent: string | null;
+    action: { type: 1 | 2 | 3; metadata: { durationSeconds?: number } };
+    voxnupAction: { blocked: boolean; timeoutSeconds: number; alert: boolean }; kind: string | null;
+    readonly user: User | null; readonly member: GuildMember | null; readonly channel: TextChannel | null;
+    readonly autoModerationRule: { id: string; name: string; type: string } | null;
+}
 export class GuildEmoji {
     id: Snowflake; name: string | null; animated: boolean; available: boolean; managed: boolean; requiresColons: boolean; guild: Guild;
     readonly url: string | null; imageURL(): string | null; readonly identifier: string; readonly createdTimestamp: number | null; readonly createdAt: Date | null;
@@ -843,7 +852,16 @@ export interface ClientEvents {
     /** Görebildiği odalardaki her mesaj (önbellekte yoksa mesaj kısmi; message.fetch() tamamlar). */
     messageReactionAdd: [reaction: MessageReaction, user: User, details: { type: number; burst: boolean }];
     messageReactionRemove: [reaction: MessageReaction, user: User, details: { type: number; burst: boolean }];
+    /** Bot API v1, GuildPresences intent'i. */
     presenceUpdate: [oldPresence: any, newPresence: any];
+    /** Bot API v1 toplu silme (tek tek messageDelete gelmez). */
+    messageDeleteBulk: [messages: Collection<Snowflake, Message>, channel: TextChannel];
+    messageReactionRemoveAll: [message: Message, reactions: Collection<string, MessageReaction>];
+    messageReactionRemoveEmoji: [reaction: MessageReaction];
+    /** Bot API v1, AutoModerationExecution (ya da GuildModeration) intent'i. */
+    autoModerationActionExecution: [execution: AutoModerationActionExecution];
+    /** Bot API v1, GuildModeration (ya da AutoModerationExecution) intent'i; "Denetim Kaydını Görüntüle" izni. */
+    guildAuditLogEntryCreate: [entry: any, guild: Guild];
     interactionCreate: [interaction: Interaction];
     /** Bot bir kanala eklendiğinde (VoxBotMarket "Kanala ekle" / kanal ayarları). */
     guildCreate: [guild: Guild];

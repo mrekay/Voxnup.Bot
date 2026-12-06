@@ -160,8 +160,10 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
     konu başlıkları, `createRoom` / `editRoom` (izin kayıtlarıyla), `setPermissionOverwrite`, `createRole` / `reorderRoles`,
     `pinMessage` / `getPins`, `createInvite`, `createWebhook`, `getAuditLog`, `deleteMessages` (toplu), `clearReactions`,
     `getReactionUsers`, `searchMembers`, `getEmojis`. Ham işlem: `bot.request('op', data)`.
+  - Olaylar: `messagesDeleted` (toplu silme), `reactionsCleared`, `stageUpdate`; `intents`'e `'presence'` eklenirse
+    `presenceUpdate`, `'moderation'` eklenirse `automodTrigger` ve `auditLogEntry`. `bot.apiInfo.application`: geliştirici kaydı.
   - Hatalar `VoxApiError { code, message, details, retryAfterMs }`; hız sınırında SDK bekleyip en çok 3 kez dener.
-    Kopan bağlantıda oturum sürdürülür (`resume`), kaçan olaylar gelir. Dosyalar `/api/v1/attachments` ile yüklenir.
+    Kopan bağlantıda oturum sürdürülür (`hello` + `resume`), kaçan olaylar gelir. Dosyalar `/api/v1/attachments` ile yüklenir.
   - Bot sesi şimdilik eski protokolde: v1 sunucusu ses sinyalleşmesini taşıyana kadar ses botunu `protocol: 'v0'` ile çalıştırın.
 
 Örnekler `examples/` klasöründe: `ping.js`, `zar-slash.js`, `embed.js`, `moderasyon.js`, `anket.js` (düğme, form, alt komut).
@@ -295,7 +297,9 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `ready` öncesi `guilds` / `channels` / `roles` önbellekleri (odalar, kategoriler, konu başlıkları) | ✅ yalnız botun görebildiği odalar |
 | `voiceStateUpdate` | ✅ `GuildVoiceStates` intent'iyle; çıkışlar her zaman, girişler kanal izlenince |
 | `messageReactionAdd` / `Remove` | ✅ görebildiği odalardaki her mesaj (önbellekte yoksa kısmi mesaj) |
-| `presenceUpdate` | ✅ arkadaş etkinlikleri ölçüsünde |
+| `presenceUpdate` | ✅ v1'de `GuildPresences` intent'iyle kanal üyeleri; v0'da arkadaş etkinlikleri ölçüsünde |
+| `messageDeleteBulk`, `messageReactionRemoveAll` / `RemoveEmoji` | ✅ v1 |
+| `autoModerationActionExecution`, `guildAuditLogEntryCreate` | ✅ v1 (`AutoModerationExecution` ya da `GuildModeration` intent'i) |
 | `channelCreate`, `roleCreate`, `guildUpdate` ... | ❌ olay yok |
 | `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ (`bulkDelete` v1'de tek istek) |
 | `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
