@@ -351,6 +351,8 @@ export interface VoxAvatarError extends Error { code: string; status: number; /*
 
 export interface VoxVoiceState {
     roomKey: string | null;
+    /** Odanın kanalı (bilinmiyorsa null) */
+    channelKey: string | null;
     /** VoxMan bağlantısı hazır */
     connected: boolean;
     joining: boolean;
@@ -364,11 +366,13 @@ export interface VoxVoiceState {
 }
 
 /**
- * Ses gönderme (bot başına bir oda). Node'da werift + Opus ile; ses paketleri optionalDependencies
+ * Bir ses oturumu (kanal başına bir oda). Node'da werift + Opus ile; ses paketleri optionalDependencies
  * (kurulu değilse join, kurulacak paketleri söyleyen bir hatayla reddeder).
  */
-export interface VoxVoice {
-    join(roomKey: string, timeoutMs?: number): Promise<{ roomKey: string; canSpeak: boolean }>;
+export interface VoxVoiceSession {
+    /** Aynı kanalda başka odadaysa oraya taşınır; başka kanaldaki odalar etkilenmez (voice.multi_channel). */
+    join(roomKey: string, timeoutMs?: number): Promise<{ roomKey: string; canSpeak: boolean; channelKey: string | null }>;
+    /** Bu oturumun odasından çıkar. this.voice.leave() bütün odalardan çıkar. */
     leave(): boolean;
     /**
      * source: http(s) adresi (internet radyosu dahil) ya da dosya (assetsDir altında). MP3, Ogg Vorbis, WAV
@@ -384,6 +388,18 @@ export interface VoxVoice {
     readonly connected: boolean;
     readonly roomKey: string | null;
     readonly playing: boolean;
+    readonly channelKey: string | null;
+}
+
+/**
+ * this.voice: varsayılan oturum (son katılınan oda; tek odalı botlar için aynı API) ve kanal başına
+ * oturumlar. Sunucu 'voice.multi_channel' desteklemiyorsa bot tek odadadır (yeni katılım öncekini bırakır).
+ */
+export interface VoxVoice extends VoxVoiceSession {
+    /** Kanalın ses oturumu: this.voice.for('kanal').join('oda'), .play(...), .leave() */
+    for(channelKey: string): VoxVoiceSession;
+    /** Botun bulunduğu bütün ses odaları (katılım sırasıyla). */
+    readonly sessions: VoxVoiceState[];
 }
 
 export interface VoxVoiceOptions {
@@ -893,12 +909,12 @@ export declare class VoxBot {
     onJoinRoomFailed?(data: any): void;
     onMoved?(info: { roomKey: string; roomName: string; channelKey: string; by: string }): void;
     onKicked?(data: any): void;
-    onVoiceReady?(info: { roomKey: string; canSpeak: boolean }): void;
-    onVoiceFailed?(info: { roomKey: string; reason: string; error: string }): void;
-    onVoiceStart?(info: { source: string; roomKey: string }): void;
-    onVoiceEnd?(info: { source: string; roomKey: string; reason: 'finished' | 'stopped' | 'error'; error: string | null }): void;
-    onVoiceLeave?(info: { roomKey: string; reason: 'leave' | 'kicked' | 'lost' | 'disconnected' }): void;
-    onVoiceSpeakChanged?(info: { roomKey: string; canSpeak: boolean }): void;
+    onVoiceReady?(info: { roomKey: string; canSpeak: boolean; channelKey: string | null }): void;
+    onVoiceFailed?(info: { roomKey: string; reason: string; error: string; channelKey: string | null }): void;
+    onVoiceStart?(info: { source: string; roomKey: string; channelKey: string | null }): void;
+    onVoiceEnd?(info: { source: string; roomKey: string; reason: 'finished' | 'stopped' | 'error'; error: string | null; channelKey: string | null }): void;
+    onVoiceLeave?(info: { roomKey: string; reason: 'leave' | 'kicked' | 'afk' | 'lost' | 'disconnected'; channelKey: string | null }): void;
+    onVoiceSpeakChanged?(info: { roomKey: string; canSpeak: boolean; channelKey: string | null }): void;
     onChannelJoin?(channelKey: string, channelName: string, user: VoxUser): void;
     /** channelJoin'in zengin hâli (katılma zamanı, takma ad, roller, isBot) */
     onMemberJoined?(info: VoxMemberJoined): void;

@@ -231,10 +231,27 @@ Bot bir ses odasına katılıp dosya ya da internet radyosu çalabilir. API Bot 
 const { roomKey, canSpeak } = await bot.voice.join(odaAnahtari); // yetki yoksa / oda doluysa reddeder
 await bot.voice.play('https://ornek-radyo.com/canli.mp3', { volume: 0.8 }); // çalma başlayınca çözülür
 bot.voice.pause(); bot.voice.resume(); bot.voice.setVolume(1.5); bot.voice.stop();
-bot.voice.state;  // { roomKey, connected, joining, canSpeak, playing, paused, source, volume }
+bot.voice.state;  // { roomKey, channelKey, connected, joining, canSpeak, playing, paused, source, volume }
 bot.voice.leave();
-bot.on('voiceEnd', ({ reason }) => {}); // ayrıca voiceReady, voiceFailed, voiceStart, voiceLeave, voiceSpeakChanged
+bot.on('voiceEnd', ({ reason, channelKey }) => {}); // ayrıca voiceReady, voiceFailed, voiceStart, voiceLeave, voiceSpeakChanged
 ```
+
+**Birçok kanalda aynı anda.** Kullanıcı tek odadadır; bot ise kanal başına bir ses odasında bulunabilir
+(sunucu `voice.multi_channel` ilan eder): tek bir radyo botu birçok kanalda aynı anda çalar. Her kanalın kendi
+oturumu (çalıcısı, ses düzeyi, durumu) vardır:
+
+```js
+const ses = bot.voice.for(kanalAnahtari);        // o kanalın oturumu
+await ses.join(odaAnahtari);                     // aynı kanalda başka odadaysa oraya taşınır; öteki kanallar sürer
+await ses.play('https://ornek-radyo.com/canli.mp3');
+ses.setVolume(0.5); ses.stop(); ses.leave();     // yalnız bu kanal
+bot.voice.sessions;  // [{ roomKey, channelKey, connected, playing, ... }] — botun bütün odaları
+bot.voice.leave();   // hepsinden çık
+```
+
+`bot.voice` son katılınan odaya gider; tek odalı botlar değişmeden çalışır. `voiceReady`, `voiceEnd`, `voiceLeave`…
+olayları `channelKey` taşır. Sunucu `voice.multi_channel` ilan etmiyorsa bot tek odadadır (yeni katılım öncekini
+bırakır). Bağlantı kısa süre koparsa (Bot API v1, oturum sürdürülürse) odalar korunur.
 
 - **Kaynaklar:** http(s) adresi (bitmeyen radyo akışları ve yönlendirmeler dahil) ya da dosya.
   MP3, Ogg Vorbis ve WAV yerleşik; diğer biçimler (AAC, M4A, FLAC, Opus...) `ffmpeg` PATH'teyse
@@ -344,7 +361,8 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `guild.fetchAuditLogs` (`entries` Collection; `type` Voxnup kayıt türü adı) | ✅ v1 |
 | `user.setPresence` / `setActivity` / `setStatus` / `setAvatar` | ✅ |
 | `Collection`, biçimlendiriciler (`bold`, `time`...), `Colors`, enum'lar, `SnowflakeUtil` | ✅ |
-| `@discordjs/voice`, `WebhookClient`, `ShardingManager` | ❌ (ses için `client.voxnup.voice`) |
+| `@discordjs/voice`: `joinVoiceChannel`, `getVoiceConnection`, `createAudioPlayer`, `createAudioResource` (dosya/adres; `inlineVolume`), `entersState`, durum olayları | ✅ `require('@voxnup/bot/discord/voice')`; sunucu başına bir bağlantı, birçok sunucuda aynı anda. Akış kaynağı ve ses alma ❌ |
+| `WebhookClient`, `ShardingManager` | ❌ |
 
 **v1** işaretli satırlar Bot API v1 sunucusu ister; eski protokolü konuşan bağlantıda
 `Voxnup'ta henüz desteklenmiyor: … (Bot API v1 sunucusu gerekir …)` hatası verir. Örnek:
@@ -407,6 +425,9 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   `bot.request(op, data)`, typed `VoxApiError`, session resume.
 - Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
 - Bot voice: `await bot.voice.join(roomKey)`, `bot.voice.play(urlOrFile, { volume, loop })`, pause/resume/stop/setVolume/leave.
+  One voice room per channel at the same time (`voice.multi_channel`): `bot.voice.for(channelKey)` is that channel's
+  session, `bot.voice.sessions` lists them; `bot.voice` targets the last joined room. Discord ports can use
+  `@voxnup/bot/discord/voice` (`joinVoiceChannel` / `getVoiceConnection` / `createAudioPlayer` / `createAudioResource`).
   MP3, Ogg Vorbis and WAV built in (pure JS/WASM optional dependencies: werift, opusscript, mpg123-decoder,
   ogg-vorbis; skip them with `--omit=optional`), other formats through ffmpeg if installed. Files are confined to
   `assetsDir`; URLs follow the same private-network rule as `this.fetch`.

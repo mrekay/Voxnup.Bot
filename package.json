@@ -38,6 +38,11 @@
       "import": "./lib/discord/index.mjs",
       "require": "./lib/discord/index.js"
     },
+    "./discord/voice": {
+      "types": "./types/discord-voice.d.ts",
+      "import": "./lib/discord/voice.mjs",
+      "require": "./lib/discord/voice.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

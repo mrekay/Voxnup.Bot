@@ -767,3 +767,168 @@ test('VoxMan adresine ulaşılamazsa "failed" (voxman) ve leave_room gönderilir
     assert.strictEqual(driver.command('state').roomKey, null);
     driver.dispose();
 });
+
+// ------------------------------------------------------------------ kanal başına oda (voice.multi_channel)
+/** v1 sürücüsü: voice.join yanıtı odanın kanalını (rooms haritası) taşır. */
+function makeV1Driver(fake, rooms) {
+    const reqs = [];
+    const m = makeDriver(os.tmpdir(), () => { throw new Error('v1 bağlantısında bot_voice_join gönderilmemeli'); });
+    m.setRequest((op, data) => {
+        reqs.push({ op, data });
+        if (op === 'voice.join') {
+            return Promise.resolve({
+                voice_state: { channel_id: rooms[data.room_id] || null, room_id: data.room_id },
+                server: { url: fake.url, room: 42, pin: data.room_id, display: JSON.stringify({ user: { id: 'k-bot', is_bot: true } }), bitrate: 64000 },
+                can_speak: true, stage: false,
+            });
+        }
+        return Promise.resolve({});
+    });
+    return Object.assign(m, { reqs });
+}
+const ROOMS = { a1: 'g1', a2: 'g1', b1: 'g2', c1: 'g3' };
+const roomsOf = (driver) => driver.command('list').sessions.map((s) => s.channelKey + ':' + s.roomKey);
+
+test('Kanal başına oda: iki kanalda aynı anda bağlı, ayrı çalıcı/ses düzeyi; birinden çıkmak ötekini korur', { skip: needDeps.skip, timeout: 60000 }, async () => {
+    const fake = await new FakeVoxMan().listen();
+    try {
+        const m = makeV1Driver(fake, ROOMS);
+        const { driver, waitEvent } = m;
+        // makeV1Driver'ın mediaRoot'u işletim sisteminin geçici klasörü
+        fs.writeFileSync(path.join(os.tmpdir(), 'voxnup-multi-kisa.wav'), wav(48000, 1, 16, false, sine(48000, 1, 440, 0.2, 0.5)));
+
+        assert.deepStrictEqual(driver.command('join', { roomKey: 'a1', channelKey: 'g1', signalling: 'v1', multi: true }), { ok: true });
+        const r1 = await waitEvent('ready', 30000);
+        assert.deepStrictEqual([r1.roomKey, r1.channelKey], ['a1', 'g1']);
+        assert.deepStrictEqual(driver.command('join', { roomKey: 'b1', channelKey: 'g2', signalling: 'v1', multi: true }), { ok: true });
+        const r2 = await waitEvent('ready', 30000);
+        assert.deepStrictEqual([r2.roomKey, r2.channelKey], ['b1', 'g2']);
+        assert.deepStrictEqual(roomsOf(driver), ['g1:a1', 'g2:b1']);
+        assert.ok(!m.reqs.some((x) => x.op === 'voice.leave'), 'ikinci kanal birinciden çıkarmaz');
+
+        // Varsayılan (seçimsiz) komut son katılınana gider; channelKey ile seçilir.
+        assert.strictEqual(driver.command('state').roomKey, 'b1');
+        assert.strictEqual(driver.command('state', { channelKey: 'g1' }).roomKey, 'a1');
+        assert.strictEqual(driver.command('state', { roomKey: 'a1' }).channelKey, 'g1');
+        assert.deepStrictEqual(driver.command('volume', { channelKey: 'g1', value: 0.3 }), { ok: true, volume: 0.3 });
+        assert.strictEqual(driver.command('state', { channelKey: 'g2' }).volume, 1);
+
+        driver.command('play', { channelKey: 'g1', source: 'voxnup-multi-kisa.wav', id: 1, loop: true });
+        const st = await waitEvent('start', 10000);
+        assert.deepStrictEqual([st.roomKey, st.channelKey], ['a1', 'g1']);
+        assert.strictEqual(driver.command('state', { channelKey: 'g1' }).playing, true);
+        assert.strictEqual(driver.command('state', { channelKey: 'g2' }).playing, false);
+        assert.strictEqual(driver.command('pause', { channelKey: 'g2' }).ok, false, 'g2 çalmıyor');
+
+        // Sunucu bir odadan atar (room_id'li): yalnız o oturum düşer.
+        driver.onServerMessage({ operation: 'event', t: 'voice.disconnected', seq: 1, d: { room_id: 'b1', channel_id: 'g2', reason: 'kicked' } }, '"voice.disconnected"');
+        const kicked = await waitEvent('left', 5000);
+        assert.deepStrictEqual([kicked.roomKey, kicked.channelKey, kicked.reason], ['b1', 'g2', 'kicked']);
+        assert.deepStrictEqual(roomsOf(driver), ['g1:a1']);
+        assert.strictEqual(driver.command('state', { channelKey: 'g1' }).playing, true, 'öteki kanal çalmayı sürdürür');
+
+        // Yeniden katıl, sonra yalnız g1'den çık.
+        driver.command('join', { roomKey: 'b1', channelKey: 'g2', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        assert.deepStrictEqual(driver.command('leave', { channelKey: 'g1' }), { ok: true });
+        const left = await waitEvent('left', 5000);
+        assert.deepStrictEqual([left.roomKey, left.channelKey, left.reason], ['a1', 'g1', 'leave']);
+        assert.deepStrictEqual(m.reqs.filter((x) => x.op === 'voice.leave').map((x) => x.data), [{ channel_id: 'g2' }, { channel_id: 'g1' }]);
+        assert.deepStrictEqual(roomsOf(driver), ['g2:b1']);
+        assert.strictEqual(driver.command('state').connected, true);
+
+        // Alansız leave: hepsinden.
+        driver.command('join', { roomKey: 'c1', channelKey: 'g3', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        assert.deepStrictEqual(driver.command('leave'), { ok: true });
+        assert.deepStrictEqual(roomsOf(driver), []);
+        driver.dispose();
+    } finally {
+        await fake.close();
+        fs.rmSync(path.join(os.tmpdir(), 'voxnup-multi-kisa.wav'), { force: true });
+    }
+});
+
+test('Kanal başına oda: aynı kanalda başka odaya katılmak oturumu taşır; kanal bilinmeden de yanıttan eşlenir', { skip: needDeps.skip, timeout: 60000 }, async () => {
+    const fake = await new FakeVoxMan().listen();
+    try {
+        const { driver, waitEvent, reqs } = makeV1Driver(fake, ROOMS);
+        driver.command('join', { roomKey: 'a1', channelKey: 'g1', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        driver.command('join', { roomKey: 'b1', channelKey: 'g2', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        // Aynı kanal (g1): a1 → a2
+        driver.command('join', { roomKey: 'a2', channelKey: 'g1', signalling: 'v1', multi: true });
+        const r = await waitEvent('ready', 30000);
+        assert.deepStrictEqual([r.roomKey, r.channelKey], ['a2', 'g1']);
+        assert.deepStrictEqual(roomsOf(driver).sort(), ['g1:a2', 'g2:b1']);
+        assert.ok(!reqs.some((x) => x.op === 'voice.leave'), 'taşımada leave gitmez (sunucu taşır)');
+        // Kanal bilinmeden katılım (SDK önbelleğinde yok): yanıttaki kanal g1 → a2 oturumu kapanır.
+        driver.command('join', { roomKey: 'a1', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        assert.deepStrictEqual(roomsOf(driver).sort(), ['g1:a1', 'g2:b1']);
+        // Taşınma olayı (move_requested): kanalın oturumu hedefe geçer, öteki kanal etkilenmez.
+        driver.onServerMessage({ operation: 'event', t: 'voice.move_requested', seq: 2, d: { room_id: 'a2', channel_id: 'g1', reason: 'moved' } }, '"voice.move_requested"');
+        const mv = await waitEvent('moving', 5000);
+        assert.deepStrictEqual([mv.roomKey, mv.channelKey], ['a2', 'g1']);
+        await waitEvent('ready', 30000);
+        assert.deepStrictEqual(roomsOf(driver).sort(), ['g1:a2', 'g2:b1']);
+        // Tek oda sunucusu (multi:false): başka kanala katılım öteki oturumları kapatır (eski davranış).
+        driver.command('join', { roomKey: 'c1', channelKey: 'g3', signalling: 'v1', multi: false });
+        await waitEvent('ready', 30000);
+        assert.deepStrictEqual(roomsOf(driver), ['g3:c1']);
+        driver.dispose();
+    } finally { await fake.close(); }
+});
+
+test('Kanal başına oda: v1 kopuşunda odalar korunur, resumed ile sürer; yeni oturum (ready) hepsini kapatır', { skip: needDeps.skip, timeout: 60000 }, async () => {
+    const fake = await new FakeVoxMan().listen();
+    try {
+        const { driver, waitEvent, events } = makeV1Driver(fake, ROOMS);
+        driver.command('join', { roomKey: 'a1', channelKey: 'g1', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        driver.command('join', { roomKey: 'b1', channelKey: 'g2', signalling: 'v1', multi: true });
+        await waitEvent('ready', 30000);
+        driver.onDisconnected();
+        await sleep(50);
+        assert.ok(!events.some((e) => e.type === 'left'), 'kopuşta odalardan çıkılmaz');
+        assert.deepStrictEqual(roomsOf(driver), ['g1:a1', 'g2:b1']);
+        driver.onServerMessage({ operation: 'event', t: 'resumed', seq: 3, d: { replayed: 0 } }, '{"operation":"event","t":"resumed"}');
+        assert.strictEqual(driver.command('state', { channelKey: 'g1' }).connected, true);
+        assert.strictEqual(driver.command('state', { channelKey: 'g2' }).connected, true);
+        // Bu kez sürdürülemedi: yeni oturum.
+        driver.onDisconnected();
+        driver.onServerMessage({ operation: 'event', t: 'ready', seq: 0, d: {} }, '{"operation":"event","t":"ready"}');
+        const l1 = await waitEvent('left', 5000);
+        const l2 = await waitEvent('left', 5000);
+        assert.deepStrictEqual([l1.reason, l2.reason], ['disconnected', 'disconnected']);
+        assert.deepStrictEqual([l1.channelKey, l2.channelKey].sort(), ['g1', 'g2']);
+        assert.deepStrictEqual(roomsOf(driver), []);
+        driver.dispose();
+    } finally { await fake.close(); }
+});
+
+test('Kanal başına oda (v0): bot_voice_ready kanal taşırsa ikinci kanal birinciyi kapatmaz; room_id\'li atılma yalnız o odayı düşürür', { skip: needDeps.skip, timeout: 60000 }, async () => {
+    const fake = await new FakeVoxMan().listen();
+    try {
+        const { driver, sent, waitEvent } = makeDriver(os.tmpdir(), (d, data) => d.onServerMessage({
+            operation: 'bot_voice_ready',
+            data: { room_id: data.room_id, channel_id: ROOMS[data.room_id], janus_room: 42, pin: data.room_id, url: fake.url, can_speak: true, display: '{}' },
+        }, 'bot_voice_ready'));
+        driver.command('join', { roomKey: 'a1' });
+        assert.strictEqual((await waitEvent('ready', 30000)).channelKey, 'g1');
+        driver.command('join', { roomKey: 'b1' });
+        assert.strictEqual((await waitEvent('ready', 30000)).channelKey, 'g2');
+        assert.deepStrictEqual(roomsOf(driver), ['g1:a1', 'g2:b1']);
+        driver.onServerMessage({ operation: 'kicked_from_janus', data: { room_id: 'a1' } }, 'kicked_from_janus');
+        const l = await waitEvent('left', 5000);
+        assert.deepStrictEqual([l.roomKey, l.channelKey], ['a1', 'g1']);
+        assert.deepStrictEqual(roomsOf(driver), ['g2:b1']);
+        assert.ok(sent.some((x) => x.action === 'leave_room' && x.data.room_id === 'a1'));
+        // Odasız atılma (eski sunucu): hepsi
+        driver.onServerMessage({ operation: 'kicked_from_janus', data: {} }, 'kicked_from_janus');
+        await waitEvent('left', 5000);
+        assert.deepStrictEqual(roomsOf(driver), []);
+        driver.dispose();
+    } finally { await fake.close(); }
+});

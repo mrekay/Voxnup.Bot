@@ -493,6 +493,8 @@ export class Guild {
     readonly memberCount: number; readonly ownerId: Snowflake | null;
     readonly afkChannelId: Snowflake | null; readonly afkChannel: TextChannel | null; readonly afkTimeout: number;
     /** Karşılama odası */ readonly systemChannelId: Snowflake | null; readonly systemChannel: TextChannel | null;
+    /** @voxnup/bot/discord/voice joinVoiceChannel({ adapterCreator }) için. */
+    readonly voiceAdapterCreator: (...args: any[]) => any;
     members: {
         cache: Collection<Snowflake, GuildMember>; readonly me: GuildMember | null;
         /** Üye listesi ("Kanal Bilgilerini Görüntüle" izni; sayfalar sırayla çekilir). query yüklenen listede aranır. */
