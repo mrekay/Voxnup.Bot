@@ -51,7 +51,7 @@ export type VoxFileSource = string | Uint8Array | {
 };
 
 /** Mesaj içeriği: metin ya da { content, embeds, files }. */
-export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[] };
+export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[]; components?: VoxComponentLike[]; replyTo?: string; allowedMentions?: any; tts?: boolean };
 /** Yanıt içeriği: metin ya da { content, embeds, ephemeral }. ephemeral yalnız slash yanıtında anlamlıdır. */
 export type VoxReplyContent = string | { content?: string; embeds?: VoxEmbedLike[]; ephemeral?: boolean };
 
@@ -60,6 +60,8 @@ export interface VoxSendOptions {
     embeds?: VoxEmbedLike[];
     /** Dosya ekleri: önce REST ile yüklenir; kanal odasında "Dosya Ekle" izni gerekir. DM'de oda önceden açılmış olmalı. */
     files?: VoxFileSource[];
+    /** Düğme / seçim menüsü satırları (Bot API v1) */
+    components?: VoxComponentLike[];
 }
 
 export interface VoxReplyOptions extends VoxSendOptions {
@@ -97,7 +99,13 @@ export interface VoxMessage {
     webhookKey: string;
     reply(content: VoxMessageContent, options?: VoxSendOptions): Promise<VoxSendResult | null>;
     delete(): boolean;
-    edit(text: string): Promise<VoxSendResult | null>;
+    edit(text: VoxMessageContent): Promise<VoxSendResult | null>;
+    /** Tepki ekler (Bot API v1) */
+    react(emoji: string | VoxEmojiInput): Promise<{ changed: boolean }>;
+    /** Düğme / seçim menüsü satırları */
+    components: VoxActionRow[];
+    /** Yanıtlanan mesajın anahtarı */
+    replyTo: string | null;
     raw: any;
 }
 
@@ -202,7 +210,7 @@ export interface VoxCommandContext {
     interaction?: { id: string; commandId: string; channelScoped: boolean; raw: any };
 }
 
-export interface VoxInteractionResult { type: 'reply' | 'followup' | 'defer'; messageKey: string; }
+export interface VoxInteractionResult { type: 'reply' | 'followup' | 'defer' | 'update' | 'defer_update' | 'modal' | 'edit' | 'autocomplete'; messageKey: string; message?: VoxMessage | null; }
 export interface VoxRole { id: string; name: string; color: string; everyone: boolean; }
 export interface VoxRoom { id: string; name: string; type: number; }
 
@@ -391,6 +399,16 @@ export interface VoxBotOptions {
     handleSignals?: boolean;
     /** Komut ayrıştırmada kullanılan bot adı (/<ad>:komut). Varsayılan this.name. */
     botName?: string;
+    /** Bot API v1: 'auto' (varsayılan; sunucu desteklemiyorsa v0) ya da 'v0' */
+    protocol?: 'auto' | 'v0';
+    /** Bot API v1 intents */
+    intents?: string[];
+    /** Sunucu hata metinlerinin dili */
+    locale?: 'tr' | 'en';
+    /** hello yanıtı bekleme süresi (ms, varsayılan 5000); dolunca v0 */
+    helloTimeoutMs?: number;
+    /** Sunucu ilan etse de bu bot için yasak v1 işlemleri (dev.*, admin.*, self.delete zaten yasak) */
+    denyOps?: string[];
 }
 
 export interface VoxLoginOptions extends Omit<VoxBotOptions, 'name' | 'version' | 'description' | 'prefix' | 'receiveOwnMessages' | 'slashSync' | 'autoDefer'> {
@@ -410,7 +428,136 @@ export type VoxEventName =
     | 'groupJoined' | 'groupRemoved' | 'groupMembersChanged' | 'groupUpdated' | 'presence'
     | 'memberTimedOut' | 'memberTimeoutRemoved' | 'serverError' | 'voiceLocationFound'
     | 'disconnected' | 'reconnected' | 'rawEvent' | 'stop' | 'error' | 'interaction' | 'commandsRegistered'
-    | 'voiceReady' | 'voiceFailed' | 'voiceStart' | 'voiceEnd' | 'voiceLeave' | 'voiceSpeakChanged';
+    | 'voiceReady' | 'voiceFailed' | 'voiceStart' | 'voiceEnd' | 'voiceLeave' | 'voiceSpeakChanged'
+    | 'component' | 'modalSubmit' | 'autocomplete' | 'memberUpdated' | 'voiceStateUpdate' | 'threadCreate' | 'threadUpdate'
+    | 'threadDelete' | 'pinUpdate' | 'commandsChanged' | 'channelInfo' | 'interactionUnknown';
+
+// ------------------------------------------------------------------ Bot API v1
+/** v1 hatası (ops.md §3). code ör. 'missing_permission', 'hierarchy', 'not_found', 'rate_limited', 'not_supported'. */
+export declare class VoxApiError extends Error {
+    name: 'VoxApiError';
+    code: string;
+    /** Bekleme önerisi (ms); yoksa null. rate_limited / slow_mode / unavailable'da SDK zaten en çok 3 kez dener. */
+    retryAfterMs: number | null;
+    retry_after_ms: number | null;
+    details: Record<string, any> | null;
+    /** İşlem adı (ör. 'member.role_add') */
+    op: string | null;
+}
+export interface VoxApiInfo {
+    /** 1: Bot API v1, 0: eski protokol */
+    protocol: 0 | 1;
+    sessionId: string | null;
+    botApiMinor: number | null;
+    intents: string[];
+    capabilities: { ops: string[]; events: string[]; features: string[] } | null;
+    limits: Record<string, any> | null;
+}
+export type VoxButtonStyle = 'primary' | 'secondary' | 'success' | 'danger' | 'link';
+export interface VoxEmojiInput { name?: string; id?: string; }
+export interface VoxButton { type: 'button'; style: VoxButtonStyle; label?: string; custom_id?: string; url?: string; emoji?: VoxEmojiInput; disabled?: boolean; }
+export interface VoxSelectOption { label: string; value: string; description?: string; emoji?: VoxEmojiInput; default?: boolean; }
+export interface VoxStringSelect { type: 'string_select'; custom_id: string; placeholder?: string; min_values?: number; max_values?: number; disabled?: boolean; options: VoxSelectOption[]; }
+export interface VoxTextInput { type: 'text_input'; custom_id: string; label: string; style: 'short' | 'paragraph'; min_length?: number; max_length?: number; required?: boolean; value?: string; placeholder?: string; }
+export interface VoxActionRow<T = VoxButton | VoxStringSelect> { type: 'action_row'; components: T[]; }
+/** Bileşen: satır, tek bileşen (satıra kendiliğinden konur) ya da kurucu (toJSON). En çok 5 satır, satırda 5 düğme ya da 1 menü. */
+export type VoxComponentLike = VoxActionRow | VoxButton | VoxStringSelect | { toJSON(): VoxActionRow | VoxButton | VoxStringSelect };
+export interface VoxModal { custom_id: string; title: string; components: Array<VoxActionRow<VoxTextInput> | VoxTextInput | { toJSON(): any }>; }
+export type VoxModalLike = VoxModal | { toJSON(): VoxModal };
+
+export declare const ButtonStyle: { Primary: 'primary'; Secondary: 'secondary'; Success: 'success'; Danger: 'danger'; Link: 'link' };
+export declare const TextInputStyle: { Short: 'short'; Paragraph: 'paragraph' };
+export declare const ComponentType: { ActionRow: 'action_row'; Button: 'button'; StringSelect: 'string_select'; TextInput: 'text_input' };
+export declare class ButtonBuilder {
+    constructor(data?: Partial<VoxButton>);
+    data: VoxButton;
+    setCustomId(id: string): this; setLabel(label: string): this; setStyle(style: VoxButtonStyle): this;
+    setEmoji(emoji: string | VoxEmojiInput): this; setURL(url: string): this; setUrl(url: string): this; setDisabled(disabled?: boolean): this;
+    toJSON(): VoxButton;
+}
+export declare class StringSelectMenuBuilder {
+    constructor(data?: Partial<VoxStringSelect>);
+    data: VoxStringSelect;
+    setCustomId(id: string): this; setPlaceholder(text: string): this; setMinValues(n: number): this; setMaxValues(n: number): this; setDisabled(disabled?: boolean): this;
+    addOptions(...options: Array<VoxSelectOption | VoxSelectOption[]>): this; setOptions(...options: Array<VoxSelectOption | VoxSelectOption[]>): this;
+    toJSON(): VoxStringSelect;
+}
+export declare class TextInputBuilder {
+    constructor(data?: Partial<VoxTextInput>);
+    data: VoxTextInput;
+    setCustomId(id: string): this; setLabel(label: string): this; setStyle(style: 'short' | 'paragraph'): this;
+    setMinLength(n: number): this; setMaxLength(n: number): this; setRequired(required?: boolean): this; setValue(v: string): this; setPlaceholder(t: string): this;
+    toJSON(): VoxTextInput;
+}
+export declare class ActionRowBuilder {
+    constructor(data?: { components?: any[] });
+    components: any[];
+    addComponents(...components: any[]): this; setComponents(...components: any[]): this;
+    toJSON(): VoxActionRow<any>;
+}
+export declare class ModalBuilder {
+    constructor(data?: Partial<VoxModal>);
+    setCustomId(id: string): this; setTitle(title: string): this;
+    /** Satırlar ya da doğrudan metin alanları (her biri kendi satırına) */
+    addComponents(...components: any[]): this; setComponents(...components: any[]): this;
+    toJSON(): VoxModal;
+}
+
+/** Düğme, menü, form ve otomatik tamamlama etkileşimi (Bot API v1). */
+export interface VoxInteractionContext extends VoxCommandContext {
+    type: 'command' | 'component' | 'modal_submit' | 'autocomplete';
+    isCommand: boolean; isComponent: boolean; isModalSubmit: boolean; isAutocomplete: boolean;
+    /** 'chat' (slash), 'user' / 'message' (bağlam menüsü) */
+    commandType: 'chat' | 'user' | 'message' | null;
+    subcommand: string | null;
+    subcommandGroup: string | null;
+    /** Düğme / menü / form custom_id */
+    customId: string | null;
+    /** Seçim menüsünde seçilenler */
+    values: string[];
+    component: { customId: string; type: string; values: string[]; messageKey: string } | null;
+    messageKey: string | null;
+    /** Form alanları { custom_id: metin } */
+    fields: Record<string, string>;
+    field(id: string): string | null;
+    /** Otomatik tamamlamada yazılan seçenek */
+    focused: { name: string; value: string | number; type: string } | null;
+    /** Bağlam menüsü hedefi */
+    targetId: string | null;
+    targetUser: VoxUser | null;
+    targetMember: VoxMember | null;
+    targetMessage: VoxMessage | null;
+    locale: string;
+    readonly acked: boolean; readonly deferred: boolean; readonly replied: boolean;
+    reply(content: VoxReplyContent | VoxRichContent, options?: VoxReplyOptions): Promise<VoxInteractionResult | null>;
+    followUp(content: VoxReplyContent | VoxRichContent, options?: VoxReplyOptions): Promise<VoxInteractionResult>;
+    defer(options?: { ephemeral?: boolean }): Promise<VoxInteractionResult | null>;
+    /** Bileşenin mesajını yerinde düzenler (yalnız verilen alanlar) */
+    update(content: VoxReplyContent | VoxRichContent): Promise<VoxInteractionResult | null>;
+    /** Düğmenin yükleniyor göstergesini kapatır; mesaj değişmez */
+    deferUpdate(): Promise<VoxInteractionResult | null>;
+    /** Form açar (yalnız ilk yanıt; form gönderimine yanıt olamaz) */
+    showModal(modal: VoxModalLike): Promise<VoxInteractionResult | null>;
+    editReply(content: VoxReplyContent | VoxRichContent, options?: { messageKey?: string }): Promise<VoxInteractionResult | null>;
+    deleteReply(messageKey?: string): Promise<boolean>;
+    /** Otomatik tamamlama önerileri (en çok 25, 3 sn içinde) */
+    respond(choices: Array<{ name: string; value: string | number } | string>): Promise<VoxInteractionResult | null>;
+}
+/** Bileşenli içerik */
+export type VoxRichContent = { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[]; components?: VoxComponentLike[]; ephemeral?: boolean; allowedMentions?: any; replyTo?: string };
+export type VoxComponentMatch = string | RegExp;
+export interface VoxPermissionOverwrite { type: 'role' | 'member'; id: string; allow?: string[]; deny?: string[]; }
+export interface VoxRoomInput {
+    name?: string; type?: 'text' | 'voice' | 'stage'; categoryKey?: string | null; topic?: string | null;
+    slowModeSeconds?: 0 | 5 | 10 | 30 | 60 | 300 | 600 | 1800 | 3600; nsfw?: boolean; userLimit?: number; bitrate?: 64000 | 80000 | 96000;
+    permissionOverwrites?: VoxPermissionOverwrite[]; reason?: string;
+}
+export interface VoxRoleInput { name?: string; color?: number | string; hoist?: boolean; mentionable?: boolean; permissions?: string[]; reason?: string; }
+export interface VoxRoleInfo { roleKey: string; id: string; name: string; color: string; colorInt: number; position: number; isEveryone: boolean; hoist: boolean; mentionable: boolean; perms: string[]; raw: any; }
+export interface VoxThread { roomKey: string; threadKey: string; parentRoomKey: string; channelKey: string; name: string; locked: boolean; archived: boolean; messageCount: number; ownerKey: string; starterMessageKey: string | null; autoArchiveMinutes: number | null; raw: any; }
+export interface VoxInvite { code: string; url: string; channelKey: string; roomKey: string | null; creatorKey: string | null; uses: number; maxUses: number; maxAgeSeconds: number; expiresAt: string | null; createdAt: string | null; raw: any; }
+export interface VoxWebhook { webhookKey: string; id: string; channelKey: string; roomKey: string; name: string; avatarUrl: string; creatorKey: string | null; createdAt: string | null; lastUsedAt: string | null; /** token'lı adres; yalnız createWebhook sonucunda */ url: string | null; raw: any; }
+export interface VoxAuditEntry { type: string; typeCode: number; userKey: string | null; targetUserKey: string | null; reason: string; data: Record<string, any>; createdAt: string | null; raw: any; }
 
 export declare class VoxBot {
     constructor(options?: VoxBotOptions);
@@ -542,6 +689,86 @@ export declare class VoxBot {
     on(event: VoxEventName | (string & {}), fn: (...args: any[]) => any): this;
     off(event: VoxEventName | (string & {}), fn: (...args: any[]) => any): this;
 
+    // --- Bot API v1 (eski sunucuda bu yöntemler VoxApiError 'not_supported' ile reddeder)
+    /** Protokol seçimi: 'auto' (varsayılan; v1 yoksa v0) ya da 'v0' (hello gönderilmez). */
+    protocol?: 'auto' | 'v0';
+    /** hello intents (varsayılan: channels, members, messages, message_content, dm, reactions, typing, voice, interactions) */
+    intents?: string[];
+    /** Sunucu hata metinlerinin dili */
+    locale?: 'tr' | 'en';
+    /** false: kopunca oturumu sürdürme (resume), baştan hello */
+    resume?: boolean;
+    /** Bağlantının konuştuğu protokol: 1 ya da 0 */
+    readonly apiVersion: 0 | 1;
+    readonly apiInfo: VoxApiInfo;
+    hasFeature(name: string): boolean;
+    /** Ham v1 işlemi (ops.md). Hata: VoxApiError. */
+    request<T = any>(op: string, data?: Record<string, any>, options?: { timeoutMs?: number }): Promise<T>;
+    /** Düğme / seçim menüsü işleyicisi. match: tam custom_id, "önek" ("önek:..." ile başlayanlar), RegExp ya da yalnız fonksiyon (hepsi). */
+    component(match: VoxComponentMatch, handler: (ctx: VoxInteractionContext) => any): this;
+    component(handler: (ctx: VoxInteractionContext) => any): this;
+    /** Form (modal) gönderimi işleyicisi */
+    modal(match: VoxComponentMatch, handler: (ctx: VoxInteractionContext) => any): this;
+    modal(handler: (ctx: VoxInteractionContext) => any): this;
+    /** Otomatik tamamlama: öneri dizisi döndür ya da ctx.respond(...) */
+    autocomplete(command: string, handler: (ctx: VoxInteractionContext) => any): this;
+    autocomplete(handler: (ctx: VoxInteractionContext) => any): this;
+    /** Bağlam menüsü komutu (sağ tık → Uygulamalar) */
+    contextMenu(type: 'user' | 'message', name: string, handler: (ctx: VoxInteractionContext) => any): this;
+    contextMenu(type: 'user' | 'message', name: string, options: { ephemeral?: boolean; ownerOnly?: boolean; cooldown?: number; requiredPerms?: string[]; nameLocalizations?: Record<string, string>; allow?(ctx: VoxInteractionContext): boolean }, handler: (ctx: VoxInteractionContext) => any): this;
+    react(messageKey: string, emoji: string | VoxEmojiInput): Promise<{ changed: boolean }>;
+    unreact(messageKey: string, emoji: string | VoxEmojiInput, userKey?: string): Promise<{ changed: boolean }>;
+    muteUser(roomKey: string, userKey: string, on?: boolean): boolean;
+    timeoutMember(channelKey: string, userKey: string, seconds: number | null, reason?: string): Promise<VoxMember>;
+    addRole(channelKey: string, userKey: string, roleKey: string, reason?: string): Promise<{ changed: boolean }>;
+    removeRole(channelKey: string, userKey: string, roleKey: string, reason?: string): Promise<{ changed: boolean }>;
+    setNickname(channelKey: string, userKey: string, nickname: string | null, reason?: string): Promise<VoxMember>;
+    getRoles(channelKey: string): Promise<VoxRoleInfo[]>;
+    createDM(userKey: string): Promise<{ roomKey: string }>;
+    getUser(userKey: string): Promise<VoxUser>;
+    editProfile(o: { nickname: string }): Promise<VoxUser>;
+    createThread(roomKey: string, options?: { name?: string; messageKey?: string; autoArchiveMinutes?: 60 | 1440 | 4320 | 10080; reason?: string }): Promise<VoxThread>;
+    editThread(threadKey: string, patch: { name?: string; locked?: boolean; archived?: boolean; autoArchiveMinutes?: number; reason?: string }): Promise<VoxThread>;
+    deleteThread(threadKey: string, reason?: string): Promise<any>;
+    joinThread(threadKey: string): Promise<any>;
+    leaveThread(threadKey: string): Promise<any>;
+    getThreads(target: string | { channelKey: string }, options?: { archived?: boolean }): Promise<VoxThread[]>;
+    createRoom(channelKey: string, room: VoxRoomInput): Promise<any>;
+    editRoom(roomKey: string, patch: VoxRoomInput): Promise<any>;
+    deleteRoom(roomKey: string, reason?: string): Promise<any>;
+    createCategory(channelKey: string, name: string, reason?: string): Promise<{ categoryKey: string; name: string; position: number; raw: any }>;
+    editCategory(categoryKey: string, name: string, reason?: string): Promise<{ categoryKey: string; name: string; position: number; raw: any }>;
+    deleteCategory(categoryKey: string, reason?: string): Promise<any>;
+    setPermissionOverwrite(target: string | { roomKey: string } | { categoryKey: string }, overwrite: VoxPermissionOverwrite, reason?: string): Promise<any>;
+    deletePermissionOverwrite(target: string | { roomKey: string } | { categoryKey: string }, type: 'role' | 'member', id: string, reason?: string): Promise<any>;
+    createRole(channelKey: string, role: VoxRoleInput): Promise<VoxRoleInfo>;
+    editRole(channelKey: string, roleKey: string, patch: VoxRoleInput): Promise<VoxRoleInfo>;
+    deleteRole(channelKey: string, roleKey: string, reason?: string): Promise<any>;
+    /** @everyone hariç tüm roller, üstten alta */
+    reorderRoles(channelKey: string, roleKeys: string[], reason?: string): Promise<VoxRoleInfo[]>;
+    pinMessage(roomKey: string, messageKey: string): Promise<{ changed: boolean }>;
+    unpinMessage(roomKey: string, messageKey: string): Promise<{ changed: boolean }>;
+    getPins(roomKey: string): Promise<Array<{ messageKey: string; roomKey: string; pinnedBy: string | null; pinnedAt: string | null }>>;
+    createInvite(channelKey: string, options?: { roomKey?: string; maxAgeSeconds?: 3600 | 86400 | 604800 | 0; maxUses?: 0 | 1 | 5 | 10 | 25 | 50 | 100; unique?: boolean; reason?: string }): Promise<VoxInvite>;
+    getInvites(channelKey: string): Promise<VoxInvite[]>;
+    deleteInvite(channelKey: string, code: string, reason?: string): Promise<any>;
+    createWebhook(roomKey: string, name?: string, reason?: string): Promise<VoxWebhook>;
+    getWebhooks(target: string | { channelKey: string }): Promise<VoxWebhook[]>;
+    editWebhook(webhookKey: string, patch: { name?: string; roomKey?: string; reason?: string }): Promise<VoxWebhook>;
+    deleteWebhook(webhookKey: string, reason?: string): Promise<any>;
+    getAuditLog(channelKey: string, options?: { type?: string; userKey?: string; limit?: number; cursor?: string }): Promise<{ entries: VoxAuditEntry[]; next: string | null }>;
+    onComponent?(ctx: VoxInteractionContext): void;
+    onModalSubmit?(ctx: VoxInteractionContext): void;
+    onAutocomplete?(ctx: VoxInteractionContext): void;
+    onMemberUpdated?(member: VoxMember, info: { moderatorKey: string | null }): void;
+    onVoiceStateUpdate?(state: { userKey: string; channelKey: string; roomKey: string | null; selfMute: boolean; selfDeaf: boolean; serverMute: boolean; serverDeaf: boolean; streaming: boolean; member: VoxMember | null; raw: any }): void;
+    onThreadCreate?(thread: VoxThread): void;
+    onThreadUpdate?(thread: VoxThread): void;
+    onThreadDelete?(info: { threadKey: string; parentRoomKey: string; channelKey: string }): void;
+    onPinUpdate?(info: { channelKey: string; roomKey: string; messageKey: string; pinned: boolean }): void;
+    onCommandsChanged?(info: { channelKey: string }): void;
+    onChannelInfo?(channel: VoxChannel): void;
+
     // --- olaylar: ihtiyacın olanı override et
     onReady?(info: { reconnected: boolean; user: VoxUser }): void;
     onMessage?(text: string, user: VoxUser, roomKey: string, channelKey: string, msg: VoxMessage): void;
@@ -652,5 +879,14 @@ declare const _default: {
     Environments: typeof Environments;
     version: string;
     bots: typeof VoxBot;
+    VoxApiError: typeof VoxApiError;
+    ButtonBuilder: typeof ButtonBuilder;
+    ActionRowBuilder: typeof ActionRowBuilder;
+    StringSelectMenuBuilder: typeof StringSelectMenuBuilder;
+    TextInputBuilder: typeof TextInputBuilder;
+    ModalBuilder: typeof ModalBuilder;
+    ButtonStyle: typeof ButtonStyle;
+    TextInputStyle: typeof TextInputStyle;
+    ComponentType: typeof ComponentType;
 };
 export default _default;

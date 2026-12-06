@@ -97,6 +97,9 @@ Kurucuya ya da `login()`'e verilir. Hepsi isteğe bağlı.
 | `voice` | | Bot sesi: `{ stunServers, ffmpegPath, blockPrivateNetworks, sandbox, driver }` (aşağıda) |
 | `handleSignals` | `true` | Ctrl+C / SIGTERM'de botları düzgün kapatır |
 | `slashSync`, `autoDefer` | | SDK'daki anlamıyla |
+| `protocol` | `auto` | `auto`: Bot API v1 (sunucu desteklemiyorsa 5 sn sonra eski protokol); `v0`: hep eski protokol |
+| `intents`, `locale` | sunucu varsayılanı + `typing`, `tr` | Bot API v1: gelecek olay grupları, hata metinlerinin dili |
+| `helloTimeoutMs`, `denyOps` | 5000, `[]` | v1 el sıkışma bekleme süresi; sunucu ilan etse de yasak v1 işlemleri |
 
 ## API
 
@@ -141,8 +144,23 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
 - **Avatar:** `setAvatar('avatar.png' | 'https://...' | 'data:image/png;base64,...')`, `removeAvatar()`. 10 dakikada 2 değişiklik.
 - **Zamanlayıcılar:** `every(ms, fn)`, `after(ms, fn)`, `cancel(id)`; bot durunca temizlenir.
 - **Node'a özgü:** `login()`, `stop()` (= `destroy()`), `status`, `connected`.
+- **Bot API v1:** bağlanınca `hello` gönderilir; sunucu v1 konuşursa (`bot.apiVersion === 1`) şunlar açılır,
+  eski sunucuda `VoxApiError` (`code: 'not_supported'`) ile reddeder, geri kalan her şey eskisi gibi çalışır:
+  - Düğme ve seçim menüsü: `sendMessage({ content, components: [new ActionRowBuilder().addComponents(new ButtonBuilder()...)] })`,
+    `bot.component('oy', ctx => ctx.update(...))` (tam ad, `önek:` ya da RegExp), `ctx.values`, `deferUpdate()`.
+  - Formlar: `ctx.showModal(new ModalBuilder().setCustomId('f').setTitle('...').addComponents(new TextInputBuilder()...))`,
+    `bot.modal('f', ctx => ctx.field('alan'))`.
+  - Alt komutlar ve gruplar (`type: 'subcommand' | 'subcommand_group'`, `ctx.subcommand`, `ctx.subcommandGroup`),
+    `nameLocalizations`, `requiredPerms`, otomatik tamamlama (seçenekte `autocomplete: ctx => [...]`),
+    bağlam menüsü (`bot.contextMenu('user' | 'message', 'Ad', ctx => ctx.targetUser ...)`).
+  - Üye/kanal yönetimi: `addRole` / `removeRole`, `setNickname`, `timeoutMember`, `createDM`, `react` (`msg.react`),
+    konu başlıkları, `createRoom` / `editRoom` (izin kayıtlarıyla), `setPermissionOverwrite`, `createRole` / `reorderRoles`,
+    `pinMessage` / `getPins`, `createInvite`, `createWebhook`, `getAuditLog`. Ham işlem: `bot.request('op', data)`.
+  - Hatalar `VoxApiError { code, message, details, retryAfterMs }`; hız sınırında SDK bekleyip en çok 3 kez dener.
+    Kopan bağlantıda oturum sürdürülür (`resume`), kaçan olaylar gelir. Dosyalar `/api/v1/attachments` ile yüklenir.
+  - Bot sesi şimdilik eski protokolde: v1 sunucusu ses sinyalleşmesini taşıyana kadar ses botunu `protocol: 'v0'` ile çalıştırın.
 
-Örnekler `examples/` klasöründe: `ping.js`, `zar-slash.js`, `embed.js`, `moderasyon.js`.
+Örnekler `examples/` klasöründe: `ping.js`, `zar-slash.js`, `embed.js`, `moderasyon.js`, `anket.js` (düğme, form, alt komut).
 
 ### Hız sınırı
 
@@ -267,7 +285,8 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 |---|---|
 | `Client`, intents, partials, `login`/`destroy`, `ready`/`clientReady`, `shard*` olayları | ✅ |
 | `messageCreate` / `messageUpdate` / `messageDelete`, `typingStart` | ✅ |
-| `interactionCreate` (yalnız slash komutları) | ✅ |
+| `interactionCreate`: slash komutları | ✅ |
+| `interactionCreate`: düğme, seçim menüsü, form, sağ tık komutları, otomatik tamamlama | ✅ v1 |
 | `guildCreate` (bot kanala eklenince), `guildMemberAdd`, `guildMemberRemove`, `guildBanAdd`, `guildDelete` (bot çıkarılınca) | ✅ |
 | `ready` öncesi `guilds` / `channels` / `roles` önbellekleri (odalar, kategoriler, konu başlıkları) | ✅ yalnız botun görebildiği odalar |
 | `voiceStateUpdate` | ✅ `GuildVoiceStates` intent'iyle; çıkışlar her zaman, girişler kanal izlenince |
@@ -277,25 +296,40 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ |
 | `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
 | `files` (yol, adres, Buffer, `AttachmentBuilder`; 10 × 50 MB), `message.attachments` | ✅ akış (stream) ❌ |
-| Düğmeler, seçim menüleri, modallar, anketler, çıkartmalar | ❌ (bileşenler yakında Voxnup'ın kendi özelliği olarak) |
-| `message.react` | ⚠️ emoji, biri onunla tepki verdikten sonra kullanılabilir |
+| `ActionRowBuilder`, `ButtonBuilder` (Premium hariç), `StringSelectMenuBuilder`, `ModalBuilder` + `TextInputBuilder`, `message.components` | ✅ v1 |
+| `ButtonInteraction`, `StringSelectMenuInteraction` (`values`), `update` / `deferUpdate`, `showModal`, `awaitModalSubmit`, `ModalSubmitInteraction.fields.getTextInputValue` | ✅ v1 |
+| `createMessageComponentCollector` / `awaitMessageComponent` (mesaj ve oda), `InteractionCollector` | ✅ v1 |
+| Kullanıcı/rol/oda/mentionable seçim menüleri, anketler, çıkartmalar | ❌ |
+| `message.react` | ✅ v1 her emoji (`<:ad:id>` dahil); v0'da ⚠️ emoji biri onunla tepki verdikten sonra |
 | `messages.fetch({ limit, before, after, around })`, `messages.fetch(id)`, `message.fetch()`, `fetchReference` | ✅ en çok 100 |
-| `pin`, `startThread` | ❌ |
+| `message.pin` / `unpin`, `messages.fetchPinned` / `fetchPins` | ✅ v1 |
+| `startThread` | ❌ (konu başlığı `edit` / `setArchived` / `setLocked` / `join` / `leave` / `delete` ✅ v1) |
 | `SlashCommandBuilder`: string/integer/number/boolean/user/role/channel, choices, min/max, uzunluk | ✅ |
-| Alt komutlar, otomatik tamamlama, mentionable/attachment seçenekleri, bağlam menüleri | ❌ |
+| Alt komutlar ve gruplar, `setAutocomplete` + `respond`, mentionable/attachment seçenekleri, `ContextMenuCommandBuilder`, ad/açıklama çevirileri | ✅ v1 |
 | `setDefaultMemberPermissions` | ✅ Voxnup'ta tek izne çevrilir |
 | `REST` + `Routes.applicationCommands` / `applicationGuildCommands` | ✅ diğer REST yolları ❌ |
 | `reply`, `deferReply`, `editReply`, `followUp`, `fetchReply`, `deleteReply`, `ephemeral` / `MessageFlags.Ephemeral` | ✅ |
 | `options.getString/Integer/Number/Boolean/User/Member/Role/Channel` | ✅ |
 | `PermissionFlagsBits`, `PermissionsBitField`, `member.permissions`, `memberPermissions` | ✅ Voxnup kanal izinlerinden |
-| `member.timeout` (60 sn–7 gün), `voice.setChannel` / `disconnect` / `setMute` / `setDeaf` | ✅ |
+| `member.timeout` (60 sn–7 gün), `isCommunicationDisabled`, `voice.setChannel` / `disconnect` / `setMute` / `setDeaf` | ✅ |
+| `user.send` / `member.send` (özel mesaj) | ✅ v1 |
 | `member.kick` / `ban`, `members.kick/ban/unban`, `guild.bans` (`fetch`, `create`, `remove`), `kickable` / `bannable` | ✅ |
-| `members.fetch()` (liste, sayfalar sırayla), `member.roles` (salt okunur), `joinedAt`, takma ad, `guild.memberCount` / `ownerId` | ✅ |
+| `members.fetch()` (liste, sayfalar sırayla), `member.roles.cache` / `highest`, `joinedAt`, takma ad, `guild.memberCount` / `ownerId` | ✅ |
+| `member.roles.add` / `remove` / `set`, `members.addRole` / `removeRole`, `setNickname`, `member.edit` | ✅ v1 |
 | `roles.cache` (`position`, `permissions`, `hoist`), `channel.parent` / `position` / `topic` | ✅ |
-| Rol verme/alma, takma ad değiştirme, oda/rol oluşturma ve düzenleme, denetim kaydı | ❌ |
+| `guild.channels.create` (metin, ses, sahne, kategori; `permissionOverwrites` ile), `channel.edit` / `set*` / `delete` | ✅ v1 (yavaş mod ve bit hızı izinli en yakın değere yuvarlanır) |
+| `channel.permissionOverwrites.create` / `edit` / `delete` / `set` | ✅ v1 (`cache` yalnız bu oturumda yazılanlar) |
+| `guild.roles.create` / `edit` / `delete` / `setPositions`, `role.setName` / `setColor` / `setPermissions` ... | ✅ v1 |
+| `channel.createInvite`, `guild.invites.create` / `fetch` / `delete` | ✅ v1 (`maxAge` 3600 / 86400 / 604800 / 0, `maxUses` 0 / 1 / 5 / 10 / 25 / 50 / 100: en yakına yuvarlanır, uyarı) |
+| `channel.createWebhook`, `fetchWebhooks`, `webhook.edit` / `delete` | ✅ v1 (`webhook.send` ❌: adrese HTTP POST) |
+| `guild.fetchAuditLogs` (`entries` Collection; `type` Voxnup kayıt türü adı) | ✅ v1 |
 | `user.setPresence` / `setActivity` / `setStatus` / `setAvatar` | ✅ |
 | `Collection`, biçimlendiriciler (`bold`, `time`...), `Colors`, enum'lar, `SnowflakeUtil` | ✅ |
 | `@discordjs/voice`, `WebhookClient`, `ShardingManager` | ❌ (ses için `client.voxnup.voice`) |
+
+**v1** işaretli satırlar Bot API v1 sunucusu ister; eski protokolü konuşan bağlantıda
+`Voxnup'ta henüz desteklenmiyor: … (Bot API v1 sunucusu gerekir …)` hatası verir. Örnek:
+`examples/discord-buttons-modal.js`.
 
 **İzinler.** `member.permissions` eşzamanlıdır, sunucudan yüklenir: etkileşimlerde ve komut gibi görünen
 (harf/rakamla başlamayan ya da botu etiketleyen) mesajlarda önceden yüklenir. Yüklenmemişse açık hata
@@ -327,7 +361,7 @@ MIT
 
 `@voxnup/bot` is the official Node.js library for writing [Voxnup](https://voxnup.com) bots. It runs the very
 same SDK core as Bot Manager, on real Node: npm packages, multi-file projects, TypeScript.
-Published on npm (`1.0.0-beta.1`): `npm install @voxnup/bot`.
+Published on npm (`1.0.0-beta.1`; `1.0.0-beta.2` adds Bot API v1): `npm install @voxnup/bot`.
 
 ```js
 const { VoxBot, EmbedBuilder } = require('@voxnup/bot'); // or: import { VoxBot } from '@voxnup/bot'
@@ -347,6 +381,10 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   (up to 10 files, 50 MB each). Bot Manager 3.0 bots can send files too (paths relative to `bots/`).
 - Built in: reconnect with backoff and re-login, client-side rate limit (5 msgs / 5 s, queued),
   JSON-file state (`stateDir`), `this.fetch` that blocks private networks, graceful SIGINT/SIGTERM shutdown.
+- Bot API v1 (negotiated with `hello`, falls back to the old protocol on older servers): buttons and select menus
+  (`components`, `bot.component()`), modals (`ctx.showModal`, `bot.modal()`), subcommands, autocomplete, context-menu
+  commands, role/nickname/timeout/DM/reactions, rooms/categories/overwrites/roles/pins/invites/webhooks/audit log,
+  `bot.request(op, data)`, typed `VoxApiError`, session resume.
 - Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
 - Bot voice: `await bot.voice.join(roomKey)`, `bot.voice.play(urlOrFile, { volume, loop })`, pause/resume/stop/setVolume/leave.
   MP3, Ogg Vorbis and WAV built in (pure JS/WASM optional dependencies: werift, opusscript, mpg123-decoder,
@@ -358,8 +396,9 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   SlashCommandBuilder + REST/Routes deploy scripts, ChatInputCommandInteraction (reply/defer/edit/followUp,
   ephemeral), PermissionsBitField mapped from Voxnup permissions, timeout, voice move/disconnect, presence,
   Collection and formatters, guild/channel/role caches filled before `ready`, `members.fetch()`, `messages.fetch()`,
-  kick/ban/bans, `guildMemberRemove`, file attachments (`files`, `AttachmentBuilder`). Unsupported APIs
-  (components, subcommands, role editing...) throw
+  kick/ban/bans, `guildMemberRemove`, file attachments (`files`, `AttachmentBuilder`); on a Bot API v1 server also
+  components, modals, collectors, subcommands, autocomplete, context menus, role/nickname editing, channel/role
+  management, pins, invites, webhooks and audit logs. Unsupported APIs (user/role select menus, polls...) throw
   `Voxnup'ta henüz desteklenmiyor: …`. The Discord token is ignored; credentials come from
   `'voxnup.<apiKey>.<token>'`, `new Client({ voxnup: { apiKey, token } })` or `VOXNUP_API_KEY` / `VOXNUP_TOKEN`.
   IDs are deterministic 19-digit snowflakes derived from Voxnup keys (type-tagged SHA-1), persisted under

@@ -1,0 +1,349 @@
+'use strict';
+/**
+ * Bot API v1: el sıkışma, istek/yanıt zarfı, bileşenler, modal, alt komutlar, otomatik tamamlama,
+ * bağlam menüsü, hız sınırında yeniden deneme, resume, ek kimliği, P1 yönetim işlemleri ve v0'a düşüş.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { VoxBot, VoxApiError, ButtonBuilder, ActionRowBuilder, ModalBuilder, TextInputBuilder, ButtonStyle, TextInputStyle, StringSelectMenuBuilder } = require('..');
+const { FakeV1, BOT_KEY, message } = require('./helpers/fake-v1');
+
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'voxnup-v1-test-'));
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function withBot(fn, opts) {
+    const o = opts || {};
+    const server = await new FakeV1().listen();
+    if (o.setup) o.setup(server);
+    const dir = tmpDir();
+    const bot = new VoxBot(server.botOptions(Object.assign({ stateDir: dir, assetsDir: dir }, o.bot || {})));
+    if (o.before) o.before(bot);
+    try {
+        await bot.login();
+        await fn(bot, server, dir);
+    } finally {
+        await bot.stop();
+        await server.close();
+    }
+}
+const nextEvent = (bot, name, ms = 2000) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(name + ' gelmedi')), ms);
+    bot.on(name, (...a) => { clearTimeout(t); resolve(a.length > 1 ? a : a[0]); });
+});
+const interaction = (o) => Object.assign({
+    id: 'i1', token: 'tok-0123456789abcdef', channel_id: 'g1', room_id: 'r1',
+    user: { id: 'u1', username: 'ali', nickname: 'Ali', avatar_url: null, is_bot: false, webhook_id: null },
+    member: null, locale: 'tr', created_at: '2026-12-01T10:00:00.000Z', ack_expires_at: '2026-12-01T10:00:03.000Z', expires_at: '2026-12-01T10:15:00.000Z',
+}, o);
+
+test('hello {bot_api:1}: req_id zarfta, intents ve kütüphane; protocol 1, ready bir kez', async () => {
+    let readies = 0;
+    await withBot(async (bot, server) => {
+        const hello = server.requests.find((r) => r.action === 'hello');
+        assert.equal(hello.data.bot_api, 1);
+        assert.ok(hello.data.intents.includes('interactions'));
+        assert.equal(hello.data.library.name, '@voxnup/bot');
+        assert.match(hello.reqId, /^h\d+$/);
+        assert.equal(hello.data.req_id, undefined, 'req_id veride değil zarfta');
+        assert.equal(bot.apiVersion, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess1');
+        assert.ok(bot.hasFeature('modals'));
+        await delay(50);
+        assert.equal(readies, 1);
+    }, { before: (bot) => bot.on('ready', () => readies++) });
+});
+
+test('sendMessage + bileşenler (kurucular ve düz nesne): message.create, nonce, satırlar', async () => {
+    await withBot(async (bot, server) => {
+        const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId('oy:evet').setLabel('Evet').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setLabel('Site').setURL('https://voxnup.com'));
+        const sent = await bot.sendMessage({ content: 'Oy ver', components: [row] }, 'r1');
+        assert.equal(sent.messageKey, 'm101');
+        const req = server.requests.find((r) => r.action === 'message.create');
+        assert.equal(req.data.content, 'Oy ver');
+        assert.match(req.data.nonce, /^vx/);
+        assert.deepEqual(req.data.components, [{ type: 'action_row', components: [
+            { type: 'button', style: 'success', custom_id: 'oy:evet', label: 'Evet' },
+            { type: 'button', style: 'link', label: 'Site', url: 'https://voxnup.com' },
+        ] }]);
+        // Satırsız düz bileşenler kendiliğinden satıra konur; seçim menüsü kendi satırında.
+        await bot.sendMessage({ content: 'x', components: [{ type: 'button', style: 'primary', label: 'A', custom_id: 'a' },
+            new StringSelectMenuBuilder().setCustomId('s').addOptions({ label: 'Bir', value: '1' })] }, 'r1');
+        const req2 = server.requests.filter((r) => r.action === 'message.create')[1];
+        assert.equal(req2.data.components.length, 2);
+        assert.equal(req2.data.components[1].components[0].type, 'string_select');
+        // msg_send gönderilmez (v1 bağlantısında v0 adı yasak).
+        assert.ok(!server.actions.some((a) => a.action === 'msg_send'));
+    });
+});
+
+test('v1 olayları: message.created → onMessage (bileşenler, tepki), reaction, member.updated', async () => {
+    await withBot(async (bot, server) => {
+        const got = nextEvent(bot, 'message');
+        server.event('message.created', { message: message({ id: 'm9', content: 'merhaba', components: [{ type: 'action_row', components: [{ type: 'button', style: 'primary', label: 'A', custom_id: 'a' }] }] }) });
+        const msg = (await got)[4];
+        assert.equal(msg.text, 'merhaba');
+        assert.equal(msg.messageKey, 'm9');
+        assert.equal(msg.channelKey, 'g1');
+        assert.equal(msg.user.userKey, 'u1');
+        assert.equal(msg.components[0].components[0].custom_id, 'a');
+        await msg.react('👍');
+        const r = await server.waitOp('reaction.add');
+        assert.deepEqual(r.emoji, { name: '👍' });
+        const upd = nextEvent(bot, 'memberUpdated');
+        server.event('member.updated', { member: { user: { id: 'u1', username: 'ali', nickname: 'Ali', avatar_url: null, is_bot: false, webhook_id: null }, channel_id: 'g1', nickname: 'A', display_name: 'A', roles: [], joined_at: null, is_owner: false, timeout_until: null } });
+        const m = (await upd)[0];
+        assert.equal(m.channelNickname, 'A');
+    });
+});
+
+test('düğme: component(match) yönlendirir; update ve showModal → modal gönderimi fields', async () => {
+    await withBot(async (bot, server) => {
+        bot.component('oy', async (ctx) => {
+            assert.equal(ctx.customId, 'oy:evet');
+            await ctx.update({ content: 'Oy alındı', components: [] });
+        });
+        bot.component(/^form/, (ctx) => ctx.showModal(new ModalBuilder().setCustomId('anket').setTitle('Anket')
+            .addComponents(new TextInputBuilder().setCustomId('fikir').setLabel('Fikrin').setStyle(TextInputStyle.Paragraph))));
+        bot.modal('anket', (ctx) => ctx.reply('Teşekkürler: ' + ctx.field('fikir'), { ephemeral: true }));
+
+        const since = server.mark();
+        server.event('interaction.created', { interaction: interaction({ id: 'i1', type: 'component', component: { custom_id: 'oy:evet', type: 'button', message_id: 'm5' }, message: message({ id: 'm5' }) }) });
+        const up = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i1', 3000, since);
+        assert.equal(up.type, 'update');
+        assert.equal(up.token, 'tok-0123456789abcdef');
+        assert.deepEqual(up.data, { content: 'Oy alındı', components: [] });
+
+        server.event('interaction.created', { interaction: interaction({ id: 'i2', type: 'component', component: { custom_id: 'form-ac', type: 'button', message_id: 'm5' } }) });
+        const modal = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i2');
+        assert.equal(modal.type, 'modal');
+        assert.equal(modal.data.custom_id, 'anket');
+        assert.deepEqual(modal.data.components, [{ type: 'action_row', components: [{ type: 'text_input', style: 'paragraph', custom_id: 'fikir', label: 'Fikrin' }] }]);
+
+        server.event('interaction.created', { interaction: interaction({ id: 'i3', type: 'modal_submit', modal: { custom_id: 'anket', fields: { fikir: 'güzel' } } }) });
+        const rep = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i3');
+        assert.equal(rep.type, 'reply');
+        assert.equal(rep.data.content, 'Teşekkürler: güzel');
+        assert.equal(rep.data.ephemeral, true);
+    });
+});
+
+test('eşleşmeyen bileşen onComponent / on("component")a düşer; işleyici yoksa 2 sn sonra deferUpdate', async () => {
+    await withBot(async (bot, server) => {
+        const seen = nextEvent(bot, 'component');
+        server.event('interaction.created', { interaction: interaction({ id: 'i7', type: 'component', component: { custom_id: 'x', type: 'string_select', values: ['1', '2'], message_id: 'm5' } }) });
+        const ctx = await seen;
+        assert.deepEqual(ctx.values, ['1', '2']);
+        const d = await server.waitOp('interaction.respond', (x) => x.interaction_id === 'i7', 4000);
+        assert.equal(d.type, 'defer_update');
+    });
+});
+
+test('alt komutlar: tanım iç içe command.set; çağrıda ctx.subcommandGroup / subcommand / options', async () => {
+    await withBot(async (bot, server) => {
+        const reg = await server.waitOp('command.set');
+        assert.equal(reg.channel_id, null);
+        const ayar = reg.commands.find((c) => c.name === 'ayar');
+        assert.equal(ayar.options[0].type, 'subcommand_group');
+        assert.equal(ayar.options[0].options[0].options[0].min_value, 1);
+        assert.deepEqual(ayar.name_localizations, { en: 'settings' });
+        assert.deepEqual(ayar.required_perms, ['manage_channel']);
+        const menu = reg.commands.find((c) => c.type === 'user');
+        assert.deepEqual(menu, { name: 'Profili Gör', description: '', type: 'user', options: [], required_perms: [] });
+
+        server.event('interaction.created', { interaction: interaction({ id: 'i4', type: 'command', command: { id: 'c0', name: 'ayar', type: 'chat', resolved: {}, options: [
+            { name: 'kanal', type: 'subcommand_group', options: [{ name: 'yavas', type: 'subcommand', options: [{ name: 'sn', type: 'integer', value: 30 }] }] }] } }) });
+        const rep = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i4');
+        assert.equal(rep.data.content, 'kanal/yavas 30');
+    }, {
+        before: (bot) => {
+            bot.command('ayar', {
+                description: 'Ayarlar', nameLocalizations: { en: 'settings' }, requiredPerm: 'manage_channel',
+                options: [{ name: 'kanal', type: 'subcommand_group', description: 'Kanal', options: [
+                    { name: 'yavas', type: 'subcommand', description: 'Yavaş mod', options: [{ name: 'sn', type: 'integer', description: 'Saniye', min: 1, required: true }] }] }],
+            }, (ctx) => ctx.reply(ctx.subcommandGroup + '/' + ctx.subcommand + ' ' + ctx.options.sn));
+            bot.contextMenu('user', 'Profili Gör', (ctx) => ctx.reply('Hedef: ' + ctx.targetUser.username));
+        },
+    });
+});
+
+test('bağlam menüsü: target_id ve resolved; otomatik tamamlama seçenek fonksiyonundan', async () => {
+    await withBot(async (bot, server) => {
+        server.event('interaction.created', { interaction: interaction({ id: 'i5', type: 'command', command: { id: 'c1', name: 'Profili Gör', type: 'user', target_id: 'u2', options: [],
+            resolved: { users: { u2: { id: 'u2', username: 'veli', nickname: 'Veli', avatar_url: null, is_bot: false, webhook_id: null } } } } }) });
+        const rep = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i5');
+        assert.equal(rep.data.content, 'Hedef: veli');
+
+        server.event('interaction.created', { interaction: interaction({ id: 'i6', type: 'autocomplete', command: { id: 'c0', name: 'hava', type: 'chat', resolved: {}, options: [{ name: 'sehir', type: 'string', value: 'iz', focused: true }] } }) });
+        const ac = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i6');
+        assert.equal(ac.type, 'autocomplete');
+        assert.deepEqual(ac.data.choices, [{ name: 'İzmir', value: 'izm' }]);
+        const reg = await server.waitOp('command.set');
+        assert.equal(reg.commands.find((c) => c.name === 'hava').options[0].autocomplete, true);
+    }, {
+        before: (bot) => {
+            bot.contextMenu('user', 'Profili Gör', (ctx) => ctx.reply('Hedef: ' + ctx.targetUser.username));
+            const cities = [{ name: 'İstanbul', value: 'ist' }, { name: 'İzmir', value: 'izm' }];
+            bot.command('hava', { description: 'Hava', options: [{ name: 'sehir', description: 'Şehir', autocomplete: (ctx) => cities.filter((c) => c.value.startsWith(ctx.focused.value) && c.value !== 'ist') }] },
+                (ctx) => ctx.reply('ok'));
+        },
+    });
+});
+
+test('rate_limited: retry_after_ms kadar bekleyip yeniden dener; kalıcı hata VoxApiError', async () => {
+    await withBot(async (bot, server) => {
+        let n = 0;
+        server.ops['member.role_add'] = () => (++n < 2 ? { error: { code: 'rate_limited', message: 'yavaş', retry_after_ms: 40, details: { bucket: 'moderation' } } } : { changed: true });
+        const r = await bot.addRole('g1', 'u1', 'role-mod');
+        assert.equal(r.changed, true);
+        assert.equal(n, 2);
+        server.ops['member.role_remove'] = () => ({ error: { code: 'hierarchy', message: 'Rol botun üstünde.', details: { role_id: 'role-mod' } } });
+        await assert.rejects(bot.removeRole('g1', 'u1', 'role-mod'), (e) => e instanceof VoxApiError && e.code === 'hierarchy' && e.details.role_id === 'role-mod');
+        await assert.rejects(bot.request('dev.eval', {}), (e) => e instanceof VoxApiError && e.code === 'unavailable');
+    });
+});
+
+test('ek: v1 bağlantısında POST /api/v1/attachments, message.create.attachments[].id', async () => {
+    await withBot(async (bot, server, dir) => {
+        fs.writeFileSync(path.join(dir, 'not.txt'), 'abc');
+        await bot.sendMessage({ content: 'dosya', files: ['not.txt'] }, 'r1');
+        assert.equal(server.attachmentUploads.length, 1);
+        assert.equal(server.attachmentUploads[0].room, 'r1');
+        const req = server.requests.find((r) => r.action === 'message.create');
+        assert.deepEqual(req.data.attachments, [{ id: 'att0' }]);
+    });
+});
+
+test('P1: rol, oda (izin kaydıyla), sabitleme, davet, webhook, denetim kaydı', async () => {
+    await withBot(async (bot, server) => {
+        const role = await bot.createRole('g1', { name: 'Yeni', color: '#00ff00', mentionable: true, permissions: ['send_messages'] });
+        assert.equal(role.roleKey, 'role-new');
+        assert.equal(server.requests.find((r) => r.action === 'role.create').data.color, 0x00ff00);
+        server.ops['room.create'] = (d) => ({ room: { id: 'r9', channel_id: d.channel_id, category_id: d.category_id || null, parent_id: null, type: d.type, name: d.name, position: 3, permissions: [] } });
+        const room = await bot.createRoom('g1', { name: 'duyuru', type: 'text', categoryKey: 'cat1', slowModeSeconds: 10,
+            permissionOverwrites: [{ type: 'role', id: 'role-ev', deny: ['send_messages'] }] });
+        assert.equal(room.roomKey, 'r9');
+        const rc = server.requests.find((r) => r.action === 'room.create').data;
+        assert.deepEqual(rc.permission_overwrites, [{ type: 'role', id: 'role-ev', deny: ['send_messages'] }]);
+        assert.equal(rc.slow_mode_seconds, 10);
+        await bot.setPermissionOverwrite({ categoryKey: 'cat1' }, { type: 'member', id: 'u1', allow: ['view_room'] }, 'test');
+        assert.deepEqual(server.requests.find((r) => r.action === 'room.set_overwrite').data, { category_id: 'cat1', type: 'member', id: 'u1', allow: ['view_room'], reason: 'test' });
+        await bot.pinMessage('r1', 'm1');
+        server.ops['pin.list'] = () => ({ items: [{ message_id: 'm1', room_id: 'r1', pinned_by_id: BOT_KEY, pinned_at: null }], next_cursor: null });
+        assert.equal((await bot.getPins('r1'))[0].messageKey, 'm1');
+        server.ops['invite.create'] = (d) => ({ invite: { code: 'abc', url: 'https://voxnup.com/i/abc', channel_id: d.channel_id, room_id: null, creator_id: BOT_KEY, uses: 0, max_uses: d.max_uses, max_age_seconds: d.max_age_seconds, expires_at: null, created_at: null } });
+        const inv = await bot.createInvite('g1', { maxAgeSeconds: 3600, maxUses: 5 });
+        assert.equal(inv.url, 'https://voxnup.com/i/abc');
+        server.ops['webhook.create'] = (d) => ({ webhook: { id: 'w1', channel_id: 'g1', room_id: d.room_id, name: d.name, avatar_url: '', creator_id: BOT_KEY, created_at: null, last_used_at: null, url: 'https://voxnup.com/api/webhooks/w1/tok' } });
+        assert.match((await bot.createWebhook('r1', 'Kanca')).url, /webhooks/);
+        server.ops['audit.list'] = () => ({ items: [{ type: 'member_kick', type_code: 3, user_id: BOT_KEY, target_user_id: 'u1', reason: 'r', data: {}, created_at: null }], next_cursor: 'n2' });
+        const log = await bot.getAuditLog('g1', { type: 'member_kick' });
+        assert.equal(log.entries[0].targetUserKey, 'u1');
+        assert.equal(log.next, 'n2');
+    });
+});
+
+test('resume: kopunca oturum sürdürülür (hello yok), ready yeniden gelmez; başarısızsa hello', async () => {
+    let readies = 0;
+    await withBot(async (bot, server) => {
+        const recon = nextEvent(bot, 'reconnected', 3000);
+        const since = server.mark();
+        server.dropAll();
+        await recon;
+        const resume = await server.waitOp('resume', null, 3000, since);
+        assert.equal(resume.session_id, 'sess1');
+        assert.ok(resume.seq >= 1);
+        assert.ok(!server.actions.slice(since).some((a) => a.action === 'hello'));
+        await bot.addRole('g1', 'u1', 'role-mod'); // yetenekler geri geldi (izin listesi)
+        assert.equal(readies, 1);
+
+        server.resumeMode = 'fail';
+        const since2 = server.mark();
+        server.dropAll();
+        await server.waitOp('hello', null, 3000, since2);
+        await delay(100);
+        assert.equal(bot.apiVersion, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess2');
+    }, { before: (bot) => bot.on('ready', () => readies++) });
+});
+
+test('v0 düşüş: sunucu hello\'yu yok sayarsa süre dolunca v0 (msg_send), bileşen açık hatayla reddedilir', async () => {
+    await withBot(async (bot, server) => {
+        assert.equal(bot.apiVersion, 0);
+        assert.equal(server.hellos, 1);
+        await bot.sendMessage('selam', 'r1');
+        assert.ok(server.actions.some((a) => a.action === 'msg_send'));
+        await assert.rejects(bot.sendMessage({ content: 'x', components: [new ButtonBuilder().setCustomId('a').setLabel('A')] }, 'r1'),
+            (e) => e instanceof VoxApiError && e.code === 'not_supported');
+        await assert.rejects(bot.addRole('g1', 'u1', 'r'), /Bot API v1/);
+    }, { setup: (s) => { s.v1 = false; s.helloMode = 'ignore'; }, bot: { helloTimeoutMs: 150 } });
+});
+
+test("protocol: 'v0' hello göndermez", async () => {
+    await withBot(async (bot, server) => {
+        assert.equal(bot.apiVersion, 0);
+        assert.ok(!server.actions.some((a) => a.action === 'hello'));
+    }, { bot: { protocol: 'v0' } });
+});
+
+test('eski yöntemler v1 işlemlerine eşlenir (oda anahtarından kanal bulunur)', async () => {
+    await withBot(async (bot, server) => {
+        const ops = () => server.requests.map((r) => r.action);
+        server.ops['member.list'] = () => ({ items: [], next_cursor: null });
+        server.ops['message.list'] = () => ({ items: [message({ id: 'm3' })], next_cursor: null });
+        server.ops['channel.get'] = () => ({ channel: require('./helpers/fake-v1').channel() });
+        server.ops['member.timeout'] = (d) => ({ member: { user: { id: d.user_id, username: 'ali', nickname: 'Ali', avatar_url: null, is_bot: false, webhook_id: null }, channel_id: d.channel_id, nickname: null, display_name: 'Ali', roles: [], joined_at: null, is_owner: false, timeout_until: null } });
+        server.ops['member.edit'] = server.ops['member.timeout'];
+        server.ops['thread.create'] = (d) => ({ thread: { id: 't9', channel_id: 'g1', parent_id: d.room_id, type: 'text', name: d.name, thread: { locked: false, archived: false, message_count: 0, owner_id: BOT_KEY } } });
+        server.ops['ban.list'] = () => ({ items: [], next_cursor: null });
+        bot.timeoutUser('r1', 'u1', 120, 'spam');
+        bot.removeTimeout('r1', 'u1');
+        bot.moveUser('u1', 'v1');
+        bot.setStatus(3);
+        bot.setPresence('Satranç', { type: 'playing' });
+        bot.startTyping('r1');
+        bot.deleteMessage('m1');
+        await bot.editMessage('m1', { content: 'yeni', components: [] }, 'r1');
+        await bot.getMembers('g1', { limit: 10 });
+        const page = await bot.getMessages('r1', { limit: 5, before: 'm9' });
+        assert.equal(page.messages[0].messageKey, 'm3');
+        assert.equal((await bot.getChannel('g1')).rooms.length, 2);
+        await bot.setNickname('g1', 'u1', 'Yeni Ad');
+        await bot.timeoutMember('g1', 'u1', 600);
+        await bot.createThread('r1', { name: 'Konu', messageKey: 'm1' });
+        await bot.kickMember('g1', 'u1', 'kural');
+        await bot.banMember('g1', 'u2', 'spam');
+        await bot.getBans('g1');
+        await bot.sendDirectMessage('u7', 'selam');
+        await delay(50);
+        for (const op of ['member.timeout', 'voice.member_move', 'presence.set', 'typing.start', 'message.delete', 'message.edit', 'member.list',
+            'message.list', 'channel.get', 'member.edit', 'thread.create', 'member.kick', 'ban.create', 'ban.list', 'dm.create']) {
+            assert.ok(ops().includes(op), op);
+        }
+        const to = server.requests.find((r) => r.action === 'member.timeout').data;
+        assert.deepEqual(to, { channel_id: 'g1', user_id: 'u1', seconds: 120, reason: 'spam' });
+        assert.equal(server.requests.filter((r) => r.action === 'presence.set')[0].data.status, 'dnd');
+        assert.equal(server.requests.find((r) => r.action === 'message.create').data.room_id, 'dm-u7');
+    });
+});
+
+test('etkileşim: defer → reply defer satırını doldurur, followUp, editReply, deleteReply', async () => {
+    await withBot(async (bot, server) => {
+        server.event('interaction.created', { interaction: interaction({ id: 'i8', type: 'command', command: { id: 'c0', name: 'uzun', type: 'chat', resolved: {}, options: [] } }) });
+        await server.waitOp('interaction.delete_reply', null, 3000);
+        const seq = server.requests.filter((r) => r.data.interaction_id === 'i8').map((r) => r.action + (r.data.type ? ':' + r.data.type : ''));
+        assert.deepEqual(seq, ['interaction.respond:defer', 'interaction.followup', 'interaction.followup', 'interaction.edit_reply', 'interaction.delete_reply']);
+    }, {
+        before: (bot) => bot.command('uzun', { slash: true, description: 'Uzun' }, async (ctx) => {
+            await ctx.defer({ ephemeral: true });
+            await ctx.reply('bitti');
+            await ctx.followUp('ek');
+            await ctx.editReply('düzeltildi');
+            await ctx.deleteReply();
+        }),
+    });
+});

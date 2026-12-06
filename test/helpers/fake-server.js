@@ -134,6 +134,13 @@ class FakeVoxnup extends EventEmitter {
     _onFrame(ws, raw) {
         if (!raw.startsWith('__act:')) return;
         const { action, data } = JSON.parse(raw.slice(6));
+        // Bot API v1 el sıkışması: bu sahte sunucu v0'dır. 'reject' (varsayılan, testler hızlı olsun) hata
+        // zarfıyla reddeder; 'ignore' bugünkü prod gibi hiç yanıt vermez (SDK 5 sn sonra v0'a düşer).
+        if (action === 'hello') {
+            this.hellos = (this.hellos || 0) + 1;
+            if (this.helloMode !== 'ignore') ws.send(JSON.stringify({ status: 'error', action: 'hello', message: 'Unknown action' }));
+            return;
+        }
         const entry = { action, data, at: Date.now(), seq: this.actions.length };
         this.actions.push(entry);
         if (process.env.FAKE_DEBUG) console.log('ACT', action, JSON.stringify(data));

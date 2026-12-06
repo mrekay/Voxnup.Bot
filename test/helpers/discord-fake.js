@@ -25,6 +25,7 @@ class DiscordFake extends FakeVoxnup {
     _onFrame(ws, raw) {
         if (!raw.startsWith('__act:')) return;
         const { action, data } = JSON.parse(raw.slice(6));
+        if (action === 'hello') { super._onFrame(ws, raw); return; }
         const send = (obj) => ws.send(JSON.stringify(obj));
         const OWN = ['msg_send', 'app_commands_set', 'app_commands_get', 'get_member_perms', 'timeout_user', 'remove_timeout', 'msg_delete', 'addEmoji'];
         if (!this.autoReply || !OWN.includes(action)) { super._onFrame(ws, raw); return; }

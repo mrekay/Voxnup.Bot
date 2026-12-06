@@ -63,7 +63,8 @@ SDK'ya yeni metot eklendiğinde Node tarafında kod değişmez (yalnız `types/i
 | `__h_meta()` | `{botName, userKey, nickname, username, owners, connectCount, runtime:'node', libraryVersion}` | MetaJson |
 | `__h_setAvatar(id, source)` | `loadAvatarSource` + `/api/v1/setAvatar` → `dispatch('avatar', ...)` | AvatarUploader |
 | `__h_voice(cmd, argsJson)` → JSON | ses sürücüsü (`driver.command`) | BotVoiceSession |
-| `__h_upload(id, roomKey, filesJson)` (isteğe bağlı) | `lib/files.js` `loadFiles` + `/api/v1/uploadAttachment` → `dispatch('upload', {id, result})` | yok (SDK dosyalı gönderimi açık hatayla reddeder) |
+| `__h_upload(id, roomKey, files, mode)` (isteğe bağlı) | `lib/files.js` `loadFiles` + `/api/v1/uploadAttachment` (mode `''`) ya da `/api/v1/attachments` (mode `'v1'`, ek kimliği döner) → `dispatch('upload', {id, result})` | AttachmentUploader (aynı iki uç) |
+| `__h_notify(kind, json)` (isteğe bağlı) | `'ready'`: bağlantı hazır, protokol belli (`{protocol, user, sessionId, intents, capabilities, limits}`) → `host.protocol`, `host.apiInfo`, `ready` olayı | yok (BM kendi `ActionPolicy`'siyle ready'yi okur) |
 
 `dispatch` türleri: `connected`, `ws` (ham WS metni), `disconnected` (`{reason}`), `timer`, `fetch`, `avatar`,
 `voice`, `upload`, `stop`.
@@ -72,7 +73,31 @@ Bot protokolü istekleri (`bot_channels_get`, `channel_members_get`, `room_messa
 `_ban` / `_unban`, `channel_bans_get`) SDK'da `botRequest` ile `req_id` (`q<sıra>`) taşır; yanıt işlemleri
 `bot_channels`, `channel_members`, `room_messages`, `channel_bans`, `channel_moderation_result`
 (`{req_id, ok, ...}`), hata zarfı aynı işlemin en eski bekleyenini reddeder, 15 sn zaman aşımı. Bot Manager'ın
-C# `AllowedActions` listesinde bu işlemler henüz yok: orada `__h_send` false döner ve SDK açık hatayla reddeder. Olay sırası Bot Manager'la aynıdır: `connected` → `ws` (hoş geldin, `user_data` = hazır).
+C# `AllowedActions` listesinde bu işlemler henüz yok: orada `__h_send` false döner ve SDK açık hatayla reddeder. Olay sırası Bot Manager'la aynıdır: `connected` → `ws` (hoş geldin, `user_data`).
+
+### Bot API v1 (SDK içinde)
+
+`connected`'da SDK `hello {bot_api:1, intents, locale, library, req_id}` gönderir (`this.protocol = 'v0'` göndermez;
+önceki oturum `resume` ilan ettiyse önce `resume {session_id, seq}` dener, olmazsa `hello`). Durum: `negotiating` →
+`v1` (hello sonucu `bot_api:1`) ya da `v0` (hata zarfı `{status:'error', action:'hello'}`, `ok:false` ya da
+`helloTimeoutMs`/5 sn yanıtsız). Hazır olmak artık `user_data` değil, protokolün belli olmasıdır (`connectionReady`;
+v0'da bekletilen `user_data` ile, v1'de hello sonucuyla). Müzakere sürerken çağrılan yöntemler (`onProto`) bekler.
+
+- İstek: `request(op, data)` → `__h_send(op, JSON{...data, req_id:'r<n>'})`; host'lar v1 adlarında (`hello`,
+  `resume`, noktalı ad) `req_id`'yi zarfa taşır: `__act:{"action","req_id","data"}`. Yanıt `{operation:'result', req_id, ok,
+  data|error}`; hata `VoxApiError`. `rate_limited` (3), `slow_mode` (1), `unavailable` (1, `retry_after_ms` varsa)
+  `retry_after_ms` kadar bekleyip yeniden gönderilir (en çok 30 sn). İstek zaman aşımı 15 sn.
+- Olay: `{operation:'event', t, seq, d}`; sıra atlarsa uyarı. `createLegacy()` v1 olayını eski kare(ler)e çevirir
+  (`message.created` → `new_message`, `voice_state.updated` → `user_joined/leaved_to_room`/`user_voice_state` ...);
+  SDK'nın olay hattı ve discord katmanı (`host.on('raw')`) bu kareleri görür. Yalnız v1'de olanlar (`interaction.created`
+  bileşen/modal/otomatik tamamlama, `member.updated`, `thread.*`, `pin.updated`) ayrıca işlenir.
+- Eski yöntemler `onProto(v1, v0)` ile ikiye ayrılır; v1-yalnız yöntemler v0'da `VoxApiError('not_supported')`.
+  Oda anahtarı verilen eski çağrılar (timeoutUser, moveUser...) kanalı ready/kanal önbelleğinden bulur.
+- Ses: VoxMan sinyalleşmesi v1 Gateway'de yok; sunucu `voice.legacy_signaling` özelliğini ilan etmedikçe
+  `voice.join` v1'de reddeder.
+- İzin listesi (`lib/action-policy.js`, Bot Manager `ActionPolicy.cs`): v0 sabit liste; v1'de ready'nin
+  `capabilities.ops`'u eksi `dev.*`, `admin.*`, `self.delete`, `denyOps`. `resume` başarılıysa önceki ops geri gelir.
+- `VoxApiError` Node'da bütün çekirdeklerde aynı sınıftır (`loader.js` ilk çekirdeğin sınıfını `__voxnup_shared` ile verir).
 
 Bilinçli farklar:
 - `meta.username` Node'da `user_data.username`'dan doldurulur (Bot Manager boş verir); `/kullaniciadi:komut` da çalışır.
@@ -109,10 +134,13 @@ const host = getHost(bot);              // NodeHost
 host.sendAction(action, data, { counts, bypassAllowlist }) // → boolean (sıraya alındı mı)
 //   SDK izin listesi dışındaki işlemler için bypassAllowlist: true. counts: hız sınırına sayılsın mı
 //   (varsayılan: msg_send ve interaction_respond).
-host.on('raw', (evt, text) => {})       // her WS olayı (JSON), SDK'dan ÖNCE
+host.on('raw', (evt, text) => {})       // her WS olayı (JSON), SDK'dan ÖNCE; v1'de eski kare biçimine çevrilmiş
+host.on('v1', (evt) => {})              // ham v1 olayı ({operation:'event', t, seq, d})
+host.protocol, host.apiInfo             // 1|0, ready bilgisi
+host.request(op, data)                  // v1 isteği (SDK hattı: req_id, yeniden deneme, VoxApiError)
 host.on('connected', ({ count }) => {})
 host.on('disconnected', ({ reason }) => {})
-host.on('ready', ({ reconnected }) => {})   // her user_data'da
+host.on('ready', ({ reconnected, protocol }) => {})   // her bağlantıda, protokol belli olunca
 host.on('stopped', () => {})
 host.meta          // { botName, userKey, nickname, username, owners, connectCount, ... }
 host.log(level, text)

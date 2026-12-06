@@ -346,15 +346,16 @@ test('seçenek tipleri, choices, uzunluk sınırları ve yetki → Voxnup komutu
     assert.equal(Discord.toVoxnupCommand(new SlashCommandBuilder().setName('m').setDescription('m').setDefaultMemberPermissions(F.ModerateMembers)).required_perm, 'timeout_members');
 });
 
-test('desteklenmeyen komut özellikleri ve bileşenler açık Türkçe hata verir', () => {
-    assert.throws(() => new SlashCommandBuilder().addSubcommand((s) => s), /^VoxnupUnsupportedError|Voxnup'ta henüz desteklenmiyor: Alt komutlar \(addSubcommand\)/);
-    assert.throws(() => new SlashCommandBuilder().addStringOption((o) => o.setName('a').setDescription('a').setAutocomplete(true)), PREFIX_RE);
-    assert.throws(() => Discord.toVoxnupCommand({ name: 'x', description: 'x', options: [{ type: 1, name: 'alt', description: 'alt' }] }), PREFIX_RE);
-    assert.throws(() => Discord.toVoxnupCommand({ name: 'x', type: 2 }), PREFIX_RE);
-    for (const C of ['ButtonBuilder', 'ActionRowBuilder', 'StringSelectMenuBuilder', 'ModalBuilder', 'WebhookClient']) {
+test('Voxnup\'ta olmayan bileşenler ve sınıflar açık Türkçe hata verir; v1 kurucuları çalışır', () => {
+    // Alt komut, otomatik tamamlama ve sağ tık komutu Voxnup tanımına çevrilir (eski sunucuda kayıtta reddedilir).
+    const sub = Discord.toVoxnupCommand(new SlashCommandBuilder().setName('x').setDescription('x').addSubcommand((s) => s.setName('alt').setDescription('alt')));
+    assert.equal(sub.options[0].type, 'subcommand');
+    assert.equal(Discord.toVoxnupCommand({ name: 'Profili Gör', type: 2 }).type, 'user');
+    for (const C of ['UserSelectMenuBuilder', 'RoleSelectMenuBuilder', 'ChannelSelectMenuBuilder', 'MentionableSelectMenuBuilder', 'WebhookClient', 'PollBuilder']) {
         assert.throws(() => new Discord[C](), (e) => e.code === 'VOXNUP_UNSUPPORTED' && PREFIX_RE.test(e.message), C);
     }
-    assert.match((() => { try { new Discord.ButtonBuilder(); } catch (e) { return e.message; } })(), /yakında Voxnup'ın kendi özelliği/);
+    assert.throws(() => new Discord.ButtonBuilder().setStyle(Discord.ButtonStyle.Premium), PREFIX_RE);
+    for (const C of ['ButtonBuilder', 'ActionRowBuilder', 'StringSelectMenuBuilder', 'ModalBuilder', 'TextInputBuilder']) assert.ok(new Discord[C](), C);
 });
 
 test('REST + Routes deploy betiği: istemci yokken geçici bağlantıyla kaydeder, kanal kapsamı ve bilinmeyen kimlik', async (t) => {
@@ -618,7 +619,7 @@ test('desteklenmeyen API\'ler "Voxnup\'ta henüz desteklenmiyor: …" ile redded
             if (m.author.bot) return;
             const calls = [
                 () => m.react('🎉'), () => m.guild.members.search({ query: 'a' }), () => m.member.setNickname('x'), () => m.guild.fetchAuditLogs(),
-                () => m.guild.members.prune(), () => m.pin(), () => m.guild.invites, () => m.guild.rulesChannel,
+                () => m.guild.members.prune(), () => m.pin(), () => m.guild.invites.fetch(), () => m.guild.rulesChannel,
                 () => m.channel.send({ components: [{}] }), () => c.user.setUsername('x'),
             ];
             for (const f of calls) {
