@@ -77,14 +77,16 @@ C# `AllowedActions` listesinde bu işlemler henüz yok: orada `__h_send` false d
 
 ### Bot API v1 (SDK içinde)
 
-`connected`'da SDK `hello {bot_api:1, intents, locale, library, req_id}` gönderir (`this.protocol = 'v0'` göndermez;
-önceki oturum `resume` ilan ettiyse önce `resume {session_id, seq}` dener, olmazsa `hello`). Durum: `negotiating` →
+`connected`'da SDK `hello {bot_api:1, intents, locale, library, req_id}` gönderir (`this.protocol = 'v0'` göndermez).
+Önceki oturumun ready'si `features`'ta `resume` ilan ettiyse hello'ya `resume {session_id, seq}` eklenir (ops.md §15):
+sonuç `{resumed:true}` ise kaçan olaylar özgün seq'leriyle ve `resumed` olayı gelir, önbellek korunur; değilse sunucu
+yeni oturum açar (`ready.invalid_session.reason`), önbellek baştan kurulur. Hata dönmez. Durum: `negotiating` →
 `v1` (hello sonucu `bot_api:1`) ya da `v0` (hata zarfı `{status:'error', action:'hello'}`, `ok:false` ya da
 `helloTimeoutMs`/5 sn yanıtsız). Hazır olmak artık `user_data` değil, protokolün belli olmasıdır (`connectionReady`;
 v0'da bekletilen `user_data` ile, v1'de hello sonucuyla). Müzakere sürerken çağrılan yöntemler (`onProto`) bekler.
 
 - İstek: `request(op, data)` → `__h_send(op, JSON{...data, req_id:'r<n>'})`; host'lar v1 adlarında (`hello`,
-  `resume`, noktalı ad) `req_id`'yi zarfa taşır: `__act:{"action","req_id","data"}`. Yanıt `{operation:'result', req_id, ok,
+  noktalı ad) `req_id`'yi zarfa taşır: `__act:{"action","req_id","data"}`. Yanıt `{operation:'result', req_id, ok,
   data|error}`; hata `VoxApiError`. `rate_limited` (3), `slow_mode` (1), `unavailable` (1, `retry_after_ms` varsa)
   `retry_after_ms` kadar bekleyip yeniden gönderilir (en çok 30 sn). İstek zaman aşımı 15 sn.
 - Olay: `{operation:'event', t, seq, d}`; sıra atlarsa uyarı. `createLegacy()` v1 olayını eski kare(ler)e çevirir
@@ -96,7 +98,7 @@ v0'da bekletilen `user_data` ile, v1'de hello sonucuyla). Müzakere sürerken ç
 - Ses: VoxMan sinyalleşmesi v1 Gateway'de yok; sunucu `voice.legacy_signaling` özelliğini ilan etmedikçe
   `voice.join` v1'de reddeder.
 - İzin listesi (`lib/action-policy.js`, Bot Manager `ActionPolicy.cs`): v0 sabit liste; v1'de ready'nin
-  `capabilities.ops`'u eksi `dev.*`, `admin.*`, `self.delete`, `denyOps`. `resume` başarılıysa önceki ops geri gelir.
+  `capabilities.ops`'u eksi `dev.*`, `admin.*`, `self.delete`, `denyOps`. Oturum sürdüyse (`resumed:true` sonucu ya da `resumed` olayı) önceki ops geri gelir.
 - `VoxApiError` Node'da bütün çekirdeklerde aynı sınıftır (`loader.js` ilk çekirdeğin sınıfını `__voxnup_shared` ile verir).
 
 Bilinçli farklar:

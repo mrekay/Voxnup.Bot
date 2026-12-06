@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Bot API v1 konuşan sahte sunucu (docs/bot-api-v1/ops.md): hello → ready (sonuç + ready olayı),
- * zarf {operation:'result', req_id, ok, data|error}, olaylar {operation:'event', t, seq, d}, resume,
+ * zarf {operation:'result', req_id, ok, data|error}, olaylar {operation:'event', t, seq, d}, oturum devamı
+ * (hello {resume}, ops.md §15: tampondaki olaylar özgün seq'leriyle + 'resumed'; olmazsa ready.invalid_session),
  * POST /api/v1/attachments. İşlemler this.ops[op] = (data, ws) => sonuç | { error } ile tanımlanır.
  * v1 bağlantısında v0 adı → unknown_op (gerçek Gateway gibi).
  */
@@ -9,7 +10,7 @@ const { FakeVoxnup, BOT_KEY, API_KEY, TOKEN } = require('./fake-server');
 
 const BOT_USER = { id: BOT_KEY, username: 'zarbot', nickname: 'Zar', avatar_url: null, is_bot: true, webhook_id: null };
 const ALL_OPS = [
-    'hello', 'resume', 'self.get', 'self.edit', 'user.get', 'presence.set', 'channel.list', 'channel.get',
+    'hello', 'self.get', 'self.edit', 'user.get', 'presence.set', 'channel.list', 'channel.get',
     'room.list', 'room.get', 'thread.list', 'thread.create', 'thread.edit', 'thread.delete', 'thread.join', 'thread.leave',
     'member.list', 'member.get', 'member.permissions', 'member.edit', 'member.role_add', 'member.role_remove', 'role.list',
     'member.timeout', 'member.kick', 'ban.list', 'ban.create', 'ban.delete', 'message.list', 'message.get', 'message.create',
@@ -52,7 +53,8 @@ class FakeV1 extends FakeVoxnup {
         this.v1 = true;            // false: hello'yu yok say (eski prod)
         this.sessionSeq1 = 0;
         this.seq = 0;
-        this.resumeMode = 'ok';    // 'ok' | 'fail'
+        this.resumeMode = 'ok';    // 'ok' | 'fail' (fail: ready.invalid_session)
+        this.buffer = [];          // oturum olay tamponu
         this.requests = [];        // { op, data, reqId, raw }
         this.attachmentUploads = [];
         this.capabilities = { ops: ALL_OPS.slice(), events: [], features: ['components', 'modals', 'subcommands', 'autocomplete', 'resume'] };
@@ -80,10 +82,12 @@ class FakeV1 extends FakeVoxnup {
         };
     }
 
-    /** v1 olayı yayar (seq artar). */
+    /** v1 olayı yayar (seq artar). Bağlı istemci yoksa yalnız tampona yazılır (resume'da yeniden gelir). */
     event(t, d, ws) {
-        const frame = JSON.stringify({ operation: 'event', t, seq: ++this.seq, d });
-        if (ws) ws.send(frame); else for (const c of this.clients) c.send(frame);
+        const evt = { operation: 'event', t, seq: ++this.seq, d };
+        this.buffer.push(evt);
+        const frame = JSON.stringify(evt);
+        if (ws) ws.send(frame); else for (const c of this.clients) if (c.readyState === 1) c.send(frame);
     }
 
     waitOp(op, predicate, timeoutMs = 3000, since = 0) {
@@ -113,7 +117,7 @@ class FakeV1 extends FakeVoxnup {
         const env = JSON.parse(raw.slice(6));
         const { action, data } = env;
         if (action === 'hello' && !this.v1) { super._onFrame(ws, raw); return; }
-        if (action !== 'hello' && action !== 'resume' && !ws.botApi) { super._onFrame(ws, raw); return; }
+        if (action !== 'hello' && !ws.botApi) { super._onFrame(ws, raw); return; }
         const entry = { action, data, reqId: env.req_id, at: Date.now(), seq: this.actions.length, envelope: env };
         this.actions.push(entry);
         this.requests.push(entry);
@@ -124,22 +128,24 @@ class FakeV1 extends FakeVoxnup {
             : { operation: 'result', req_id: env.req_id || null, ok: false, error: payload }));
         if (action === 'hello') {
             ws.botApi = true;
+            const r = data.resume;
+            if (r && this.resumeMode === 'ok' && r.session_id === 'sess' + this.sessionSeq1 && r.seq <= this.seq) {
+                result(true, { resumed: true, session_id: r.session_id, seq: r.seq });
+                const replay = this.buffer.filter((e) => e.seq > r.seq);
+                for (const e of replay) ws.send(JSON.stringify(e));
+                const ev = { operation: 'event', t: 'resumed', seq: ++this.seq, d: { session_id: r.session_id, replayed: replay.length } };
+                this.buffer.push(ev);
+                ws.send(JSON.stringify(ev));
+                this.emit('action', entry);
+                return;
+            }
             this.sessionSeq1++;
             this.seq = 1;
+            this.buffer = [];
             const d = this.readyData();
+            if (r) d.invalid_session = { reason: 'unknown_session' };
             result(true, d);
             ws.send(JSON.stringify({ operation: 'event', t: 'ready', seq: 1, d }));
-            this.emit('action', entry);
-            return;
-        }
-        if (action === 'resume') {
-            if (this.resumeMode === 'ok' && data.session_id === 'sess' + this.sessionSeq1) {
-                ws.botApi = true;
-                result(true, { resumed: true, session_id: data.session_id, seq: this.seq });
-                ws.send(JSON.stringify({ operation: 'event', t: 'resumed', seq: ++this.seq, d: { session_id: data.session_id } }));
-            } else {
-                result(false, { code: 'resume_failed', message: 'Oturum sürdürülemedi.' });
-            }
             this.emit('action', entry);
             return;
         }

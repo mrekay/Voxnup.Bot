@@ -247,28 +247,36 @@ test('P1: rol, oda (izin kaydıyla), sabitleme, davet, webhook, denetim kaydı',
     });
 });
 
-test('resume: kopunca oturum sürdürülür (hello yok), ready yeniden gelmez; başarısızsa hello', async () => {
+test('resume: hello {resume} ile oturum sürer, kaçan olaylar özgün seq ile gelir; olmazsa yeni oturum', async () => {
     let readies = 0;
+    const texts = [];
     await withBot(async (bot, server) => {
+        server.event('message.created', { message: message({ id: 'm20', content: 'önce' }) });
+        await delay(50);
         const recon = nextEvent(bot, 'reconnected', 3000);
         const since = server.mark();
         server.dropAll();
+        server.event('message.created', { message: message({ id: 'm21', content: 'koptuğunda' }) }); // yalnız tampona
         await recon;
-        const resume = await server.waitOp('resume', null, 3000, since);
-        assert.equal(resume.session_id, 'sess1');
-        assert.ok(resume.seq >= 1);
-        assert.ok(!server.actions.slice(since).some((a) => a.action === 'hello'));
+        const hello = await server.waitOp('hello', null, 3000, since);
+        assert.equal(hello.resume.session_id, 'sess1');
+        assert.equal(hello.resume.seq, 2); // ready (1) + 'önce' (2)
+        await delay(50);
+        assert.deepEqual(texts, ['önce', 'koptuğunda']);
         await bot.addRole('g1', 'u1', 'role-mod'); // yetenekler geri geldi (izin listesi)
         assert.equal(readies, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess1');
 
         server.resumeMode = 'fail';
         const since2 = server.mark();
         server.dropAll();
-        await server.waitOp('hello', null, 3000, since2);
+        const h2 = await server.waitOp('hello', null, 3000, since2);
+        assert.ok(h2.resume);
         await delay(100);
         assert.equal(bot.apiVersion, 1);
         assert.equal(bot.apiInfo.sessionId, 'sess2');
-    }, { before: (bot) => bot.on('ready', () => readies++) });
+        await bot.addRole('g1', 'u1', 'role-mod');
+    }, { before: (bot) => { bot.on('ready', () => readies++); bot.on('message', (t) => texts.push(t)); } });
 });
 
 test('v0 düşüş: sunucu hello\'yu yok sayarsa süre dolunca v0 (msg_send), bileşen açık hatayla reddedilir', async () => {

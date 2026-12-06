@@ -10,7 +10,7 @@ test('v0 listesi her zaman; v1 yalnız ilan edilen ve yasak olmayan', () => {
     const p = new ActionPolicy(['role.create']);
     assert.ok(p.isAllowed('msg_send'));
     assert.ok(p.isAllowed('hello'));
-    assert.ok(p.isAllowed('resume'));
+    assert.ok(!p.isAllowed('resume'));
     assert.ok(!p.isAllowed('message.create'));
     p.onServerFrame(ready);
     assert.ok(p.isAllowed('message.create'));
