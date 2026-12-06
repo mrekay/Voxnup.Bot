@@ -4,7 +4,7 @@ Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'd
 çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
 sunucun ve araçların.
 
-> Durum: `1.0.0-beta.1`, npm'de henüz yayınlanmadı.
+> Durum: `1.0.0-beta.1`, npm'de yayında ([@voxnup/bot](https://www.npmjs.com/package/@voxnup/bot)).
 
 [English](#english) aşağıda.
 
@@ -119,7 +119,8 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
 - **Dosya ekleri:** `sendMessage(metin, roomKey, { files: ['rapor.pdf', 'https://.../a.png', buffer, { name: 'not.txt', data: 'metin' }] })`.
   En çok 10 dosya, her biri 50 MB; önce REST ile yüklenir (`/api/v1/uploadAttachment`), kanal odasında
   "Dosya Ekle" izni gerekir. Göreli yollar `assetsDir`'e göredir. Gelen mesajın ekleri `msg.files`
-  (`{ name, size, contentType, url }`). Yalnız Node'da; Bot Manager botları dosya gönderemez.
+  (`{ name, size, contentType, url }`). Bot Manager 3.0 botları da dosya gönderir; orada yollar `bots/`
+  klasörüne göredir.
 - **Kanallar, üyeler, geçmiş:** `getChannels()` / `getChannel(kanal)` (görebildiği odalar, kategoriler, konu
   başlıkları, roller, botun izinleri, üye sayısı), `getMembers(kanal, { limit, after })` (sayfalı; "Kanal
   Bilgilerini Görüntüle" izni), `getMember`, `getAllMembers`, `getMessages(oda, { limit, before | after | around })`
@@ -187,7 +188,7 @@ Farklar:
 | `setTimeout` / `setInterval` | SDK zamanlayıcıları | Node'unkiler. `this.every/after/cancel` iki yerde aynı |
 | `console` | Bot Manager günlüğüne | Node konsoluna (SDK'nın kendi günlüğü `logger` seçeneğine) |
 | Kimlik | `bots/<ad>.json` ya da `VOXNUP_<AD>_BOT_TOKEN` | `login()`, `VOXNUP_API_KEY` / `VOXNUP_TOKEN` ya da `--config` |
-| `setAvatar('x.png')` | Yalnız `bots/` klasörü | `assetsDir`'e göre (varsayılan çalışma klasörü; `voxnup-bot`'ta bot dosyasının klasörü) |
+| `setAvatar('x.png')`, dosya eki yolları | Yalnız `bots/` klasörü | `assetsDir`'e göre (varsayılan çalışma klasörü; `voxnup-bot`'ta bot dosyasının klasörü) |
 | Hafıza | `states/<bot>/` | `<stateDir>/<bot>/`, aynı biçim |
 | Bot sesi (`this.voice`) | Var | Var, aynı API (werift + Opus; ses paketleri isteğe bağlı) |
 | v1 botları (`class voxbot`, VoxBot'u kalıtmayan) | Çalışır | Desteklenmez; `extends VoxBot` gerekir |
@@ -326,6 +327,7 @@ MIT
 
 `@voxnup/bot` is the official Node.js library for writing [Voxnup](https://voxnup.com) bots. It runs the very
 same SDK core as Bot Manager, on real Node: npm packages, multi-file projects, TypeScript.
+Published on npm (`1.0.0-beta.1`): `npm install @voxnup/bot`.
 
 ```js
 const { VoxBot, EmbedBuilder } = require('@voxnup/bot'); // or: import { VoxBot } from '@voxnup/bot'
@@ -341,6 +343,8 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
 - Environment: `env: 'beta'` / `VOXNUP_ENV=beta`, or `apiBaseUrl` / `wsUrl`. Defaults to production.
 - Commands work as text (`/botname:cmd`, or `prefix` + cmd) and, with `options` or `slash: true`, as slash commands.
 - Messages and slash replies can carry up to 10 embeds (`{ content, embeds, ephemeral }`).
+- File attachments: `sendMessage(text, roomKey, { files })` with paths, URLs, Buffers or `{ name, data }`
+  (up to 10 files, 50 MB each). Bot Manager 3.0 bots can send files too (paths relative to `bots/`).
 - Built in: reconnect with backoff and re-login, client-side rate limit (5 msgs / 5 s, queued),
   JSON-file state (`stateDir`), `this.fetch` that blocks private networks, graceful SIGINT/SIGTERM shutdown.
 - Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
