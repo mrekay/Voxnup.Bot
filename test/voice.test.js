@@ -475,7 +475,9 @@ function makeDriver(mediaRoot, onJoin, extraOptions) {
     const logs = [];
     const waiters = [];
     let driver = null;
+    let reqFn = null;
     const ctx = {
+        request: (op, data) => (reqFn ? reqFn(op, data) : Promise.reject(new Error('istek yok'))),
         log: (l, t) => logs.push(l + ': ' + t),
         sendWs: (action, data) => {
             sent.push({ action, data });
@@ -498,7 +500,7 @@ function makeDriver(mediaRoot, onJoin, extraOptions) {
             waiters.push({ type, resolve: (e) => { clearTimeout(t); e.__taken = true; resolve(e); } });
         });
     };
-    return { driver, sent, events, logs, waitEvent };
+    return { driver, sent, events, logs, waitEvent, setRequest: (fn) => { reqFn = fn; } };
 }
 
 const ready = (fake, room, canSpeak) => (driver) => driver.onServerMessage({
@@ -594,6 +596,53 @@ test('Uçtan uca: katılır, yayınlar, 20 ms Opus RTP gönderir, konuşuyor gö
         await sleep(500);
         assert.ok(fake.requests.some((x) => x.body && x.body.request === 'leave'), 'VoxMan leave yok');
         assert.deepStrictEqual(driver.command('leave'), { ok: true, wasConnected: false });
+        driver.dispose();
+    } finally {
+        await fake.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Bot API v1 sinyalleşmesi: voice.join → VoxMan → voice.connected; speak_updated, move_requested, disconnected, voice.leave', { skip: needDeps.skip, timeout: 60000 }, async () => {
+    const fake = await new FakeVoxMan().listen();
+    const dir = tmpDir();
+    try {
+        const reqs = [];
+        const { driver, sent, waitEvent, setRequest } = makeDriver(dir, () => { throw new Error('v1 bağlantısında bot_voice_join gönderilmemeli'); });
+        // host.request karşılığı
+        const ctxReq = (op, data) => {
+            reqs.push({ op, data });
+            if (op === 'voice.join') {
+                if (data.room_id === 'dolu') return Promise.reject(Object.assign(new Error('Oda dolu.'), { code: 'conflict', details: { reason: 'room_full' } }));
+                return Promise.resolve({ voice_state: {}, server: { url: fake.url, room: 42, pin: data.room_id, display: JSON.stringify({ user: { id: 'k-bot', is_bot: true } }), bitrate: 64000 }, can_speak: false, stage: false });
+            }
+            return Promise.resolve({});
+        };
+        setRequest(ctxReq);
+
+        assert.deepStrictEqual(driver.command('join', { roomKey: 'oda-1', signalling: 'v1' }), { ok: true });
+        const r = await waitEvent('ready', 30000);
+        assert.strictEqual(r.canSpeak, false);
+        assert.ok(!sent.some((x) => x.action === 'bot_voice_join' || x.action === 'joined_janus_room'), 'eski kare yok');
+        assert.deepStrictEqual(reqs.map((x) => x.op), ['voice.join', 'voice.connected']);
+        assert.deepStrictEqual(reqs[1].data, { room_id: 'oda-1', publisher_id: 999, private_id: 555 });
+
+        driver.onServerMessage({ operation: 'event', t: 'voice.speak_updated', seq: 5, d: { room_id: 'oda-1', can_speak: true, reason: 'stage' } }, '"voice.speak_updated"');
+        assert.strictEqual((await waitEvent('speak', 30000)).canSpeak, true);
+
+        driver.onServerMessage({ operation: 'event', t: 'voice.move_requested', seq: 6, d: { room_id: 'oda-2', channel_id: 'g1', reason: 'moved' } }, '"voice.move_requested"');
+        assert.strictEqual((await waitEvent('moving', 5000)).roomKey, 'oda-2');
+        assert.strictEqual((await waitEvent('ready', 30000)).roomKey, 'oda-2');
+
+        driver.onServerMessage({ operation: 'event', t: 'voice.disconnected', seq: 7, d: { room_id: null, reason: 'kicked' } }, '"voice.disconnected"');
+        const left = await waitEvent('left', 5000);
+        assert.strictEqual(left.reason, 'kicked');
+        assert.strictEqual(reqs[reqs.length - 1].op, 'voice.leave');
+        assert.ok(!sent.some((x) => x.action === 'leave_room'), 'eski leave_room yok');
+
+        assert.deepStrictEqual(driver.command('join', { roomKey: 'dolu', signalling: 'v1' }), { ok: true });
+        const f = await waitEvent('failed', 5000);
+        assert.strictEqual(f.reason, 'room_full');
         driver.dispose();
     } finally {
         await fake.close();

@@ -164,7 +164,7 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
     `presenceUpdate`, `'moderation'` eklenirse `automodTrigger` ve `auditLogEntry`. `bot.apiInfo.application`: geliştirici kaydı.
   - Hatalar `VoxApiError { code, message, details, retryAfterMs }`; hız sınırında SDK bekleyip en çok 3 kez dener.
     Kopan bağlantıda oturum sürdürülür (`hello` + `resume`), kaçan olaylar gelir. Dosyalar `/api/v1/attachments` ile yüklenir.
-  - Bot sesi şimdilik eski protokolde: v1 sunucusu ses sinyalleşmesini taşıyana kadar ses botunu `protocol: 'v0'` ile çalıştırın.
+  - Bot sesi v1'de de çalışır (sunucu `voice.signalling` ilan eder); `protocol: 'v0'` gerekmez.
 
 Örnekler `examples/` klasöründe: `ping.js`, `zar-slash.js`, `embed.js`, `moderasyon.js`, `anket.js` (düğme, form, alt komut).
 

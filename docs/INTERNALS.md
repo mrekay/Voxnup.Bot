@@ -95,8 +95,13 @@ v0'da bekletilen `user_data` ile, v1'de hello sonucuyla). Müzakere sürerken ç
   bileşen/modal/otomatik tamamlama, `member.updated`, `thread.*`, `pin.updated`) ayrıca işlenir.
 - Eski yöntemler `onProto(v1, v0)` ile ikiye ayrılır; v1-yalnız yöntemler v0'da `VoxApiError('not_supported')`.
   Oda anahtarı verilen eski çağrılar (timeoutUser, moveUser...) kanalı ready/kanal önbelleğinden bulur.
-- Ses: VoxMan sinyalleşmesi v1 Gateway'de yok; sunucu `voice.legacy_signaling` özelliğini ilan etmedikçe
-  `voice.join` v1'de reddeder.
+- Ses: v1'de sunucu `features`'ta `voice.signalling` ilan ederse SDK sürücüye `join {signalling:'v1'}` der;
+  sürücü (`lib/voice/webrtc.js`, Bot Manager `BotVoiceSession.cs`) `voice.join` sonucundaki `server
+  {url, room, pin, display, bitrate}` ile VoxMan'a katılır, `voice.connected {publisher_id, private_id}`,
+  `voice.activity`, `voice.leave` gönderir; `voice.disconnected` / `voice.move_requested` /
+  `voice.speak_updated` olaylarını izler. Bot Manager bu istekleri `host:voice-` önekli req_id'yle kendisi
+  yollar (SDK bu sonuçları yok sayar). İlan yoksa (ya da eski `voice.legacy_signaling` de yoksa) `voice.join`
+  v1'de `not_supported` ile reddeder.
 - İzin listesi (`lib/action-policy.js`, Bot Manager `ActionPolicy.cs`): v0 sabit liste; v1'de ready'nin
   `capabilities.ops`'u eksi `dev.*`, `admin.*`, `self.delete`, `denyOps`. Oturum sürdüyse (`resumed:true` sonucu ya da `resumed` olayı) önceki ops geri gelir.
 - `VoxApiError` Node'da bütün çekirdeklerde aynı sınıftır (`loader.js` ilk çekirdeğin sınıfını `__voxnup_shared` ile verir).
