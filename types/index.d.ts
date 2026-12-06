@@ -405,7 +405,7 @@ export interface VoxBotOptions {
     /** Bot API v1 intents */
     intents?: string[];
     /** Sunucu hata metinlerinin dili */
-    locale?: 'tr' | 'en';
+    locale?: 'tr' | 'en' | 'de' | 'ru' | 'az';
     /** hello yanıtı bekleme süresi (ms, varsayılan 5000); dolunca v0 */
     helloTimeoutMs?: number;
     /** Sunucu ilan etse de bu bot için yasak v1 işlemleri (dev.*, admin.*, self.delete zaten yasak) */
@@ -728,7 +728,7 @@ export declare class VoxBot {
     /** hello intents (varsayılan: channels, members, messages, message_content, dm, reactions, typing, voice, interactions) */
     intents?: string[];
     /** Sunucu hata metinlerinin dili */
-    locale?: 'tr' | 'en';
+    locale?: 'tr' | 'en' | 'de' | 'ru' | 'az';
     /** false: kopunca oturumu sürdürme (resume), baştan hello */
     resume?: boolean;
     /** Bağlantının konuştuğu protokol: 1 ya da 0 */
