@@ -280,6 +280,29 @@ test('P1: rol, oda (izin kaydıyla), sabitleme, davet, webhook, denetim kaydı',
     });
 });
 
+test('P1 ek: deleteMessages, clearReactions, getReactionUsers, searchMembers, getEmojis', async () => {
+    await withBot(async (bot, server) => {
+        const U = { id: 'u2', username: 'ayse', nickname: 'Ayşe', avatar_url: null, is_bot: false, webhook_id: null };
+        Object.assign(server.ops, {
+            'message.delete_bulk': (d) => ({ changed: true, deleted_ids: d.message_ids.slice(0, 1) }),
+            'reaction.list': () => ({ items: [U], next_cursor: null }),
+            'member.search': (d) => ({ items: [{ user: U, channel_id: d.channel_id, nickname: null, display_name: 'Ayşe', roles: [], joined_at: null, is_owner: false, timeout_until: null }] }),
+            'emoji.list': () => ({ items: [{ id: 'em1', name: 'kedi', type: 'emoji', url: 'u', animated: false, created_at: null }], next_cursor: null }),
+        });
+        assert.deepEqual(await bot.deleteMessages('r1', ['m1', 'm2'], 'temizlik'), ['m1']);
+        assert.deepEqual(server.requests.find((r) => r.action === 'message.delete_bulk').data.reason, 'temizlik');
+        await bot.clearReactions('m1');
+        await bot.clearReactions('m1', '👍');
+        const cl = server.requests.filter((r) => r.action === 'reaction.clear').map((r) => r.data.emoji);
+        assert.deepEqual(cl, [undefined, { name: '👍' }]);
+        const users = await bot.getReactionUsers('m1', '👍', { limit: 10 });
+        assert.equal(users[0].username, 'ayse');
+        const members = await bot.searchMembers('g1', 'ay');
+        assert.equal(members[0].userKey || members[0].user.userKey, 'u2');
+        assert.equal((await bot.getEmojis('g1'))[0].name, 'kedi');
+    });
+});
+
 test('resume: hello {resume} ile oturum sürer, kaçan olaylar özgün seq ile gelir; olmazsa yeni oturum', async () => {
     let readies = 0;
     const texts = [];

@@ -663,6 +663,10 @@ export declare class VoxBot {
     /** Sayfalı üye listesi ("Kanal Bilgilerini Görüntüle" izni). limit 1–1000 (100). */
     getMembers(channelKey: string, options?: { limit?: number; after?: string; userKeys?: string[] }): Promise<VoxMemberPage>;
     getMember(channelKey: string, userKey: string): Promise<VoxMember | null>;
+    /** Ad / kullanıcı adı / takma ad başı eşleşen üyeler (Bot API v1). */
+    searchMembers(channelKey: string, query: string, limit?: number): Promise<VoxMember[]>;
+    /** Kanal emojileri ya da çıkartmaları (Bot API v1). */
+    getEmojis(channelKey: string, type?: 'emoji' | 'sticker'): Promise<Array<{ id: string; name: string; type: 'emoji' | 'sticker'; url: string; animated: boolean; created_at: string | null }>>;
     /** Bütün sayfaları sırayla çeker. */
     getAllMembers(channelKey: string): Promise<VoxMember[]>;
     /** Oda geçmişi (en yeniden eskiye; limit 1–100, 50). Konu başlığı odası da olur. */
@@ -744,6 +748,12 @@ export declare class VoxBot {
     contextMenu(type: 'user' | 'message', name: string, options: { ephemeral?: boolean; ownerOnly?: boolean; cooldown?: number; requiredPerms?: string[]; nameLocalizations?: Record<string, string>; allow?(ctx: VoxInteractionContext): boolean }, handler: (ctx: VoxInteractionContext) => any): this;
     react(messageKey: string, emoji: string | VoxEmojiInput): Promise<{ changed: boolean }>;
     unreact(messageKey: string, emoji: string | VoxEmojiInput, userKey?: string): Promise<{ changed: boolean }>;
+    /** Tepkileri temizler (Bot API v1; Mesajları Yönet): emoji verilirse yalnız o. */
+    clearReactions(messageKey: string, emoji?: string | VoxEmojiInput): Promise<{ changed: boolean }>;
+    /** Tepkiyi verenler (Bot API v1). all: bütün sayfalar. */
+    getReactionUsers(messageKey: string, emoji: string | VoxEmojiInput, options?: { limit?: number; all?: boolean }): Promise<VoxUser[]>;
+    /** Toplu silme (Bot API v1; 2–100 mesaj, Mesajları Yönet). Silinen anahtarlar. */
+    deleteMessages(roomKey: string, messageKeys: string[], reason?: string): Promise<string[]>;
     muteUser(roomKey: string, userKey: string, on?: boolean): boolean;
     timeoutMember(channelKey: string, userKey: string, seconds: number | null, reason?: string): Promise<VoxMember>;
     addRole(channelKey: string, userKey: string, roleKey: string, reason?: string): Promise<{ changed: boolean }>;

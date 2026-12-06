@@ -467,6 +467,8 @@ export class Guild {
         fetch(id: Snowflake | User | { user: Snowflake | User; force?: boolean }): Promise<GuildMember>;
         fetchMe(): Promise<GuildMember>;
         list(options?: { limit?: number }): Promise<Collection<Snowflake, GuildMember>>;
+        /** Bot API v1: sunucuda ad / kullanıcı adı / takma ad başı arama. */
+        search(options: { query: string; limit?: number; cache?: boolean } | string): Promise<Collection<Snowflake, GuildMember>>;
         kick(user: Snowflake | User | GuildMember, reason?: string): Promise<User | GuildMember>;
         ban(user: Snowflake | User | GuildMember, options?: { reason?: string; deleteMessageSeconds?: number }): Promise<User>;
         unban(user: Snowflake | User, reason?: string): Promise<User>;
@@ -506,6 +508,8 @@ export class Guild {
         setPositions(positions: { role: Snowflake | Role; position: number }[], options?: { reason?: string }): Promise<Guild>;
         setPosition(role: Snowflake | Role, position: number, options?: { reason?: string }): Promise<Role>;
     };
+    /** Kanal emojileri (Bot API v1): cache fetch() ile dolar. */
+    emojis: { cache: Collection<Snowflake, GuildEmoji>; fetch(): Promise<Collection<Snowflake, GuildEmoji>>; fetch(id: Snowflake): Promise<GuildEmoji>; resolve(x: any): GuildEmoji | null; };
     /** Davetler (Bot API v1). */
     invites: {
         cache: Collection<string, Invite>;
@@ -645,7 +649,7 @@ export class Message {
     id: Snowflake; /** Voxnup mesaj anahtarı. */ readonly voxnupKey: string; channelId: Snowflake; guildId: Snowflake | null;
     content: string; author: User; member: GuildMember | null; webhookId: Snowflake | null; system: boolean;
     createdTimestamp: number; editedTimestamp: number | null; tts: boolean; pinned: boolean; type: number;
-    mentions: MessageMentions; embeds: Embed[]; reactions: { cache: Collection<string, MessageReaction> }; /** Bot API v1 bileşenleri. */ components: ActionRow[]; attachments: Collection<Snowflake, Attachment>; stickers: Collection<Snowflake, never>;
+    mentions: MessageMentions; embeds: Embed[]; reactions: { cache: Collection<string, MessageReaction>; /** Bot API v1 (Mesajları Yönet). */ removeAll(): Promise<Message> }; /** Bot API v1 bileşenleri. */ components: ActionRow[]; attachments: Collection<Snowflake, Attachment>; stickers: Collection<Snowflake, never>;
     reference: { messageId: Snowflake; channelId: Snowflake; guildId: Snowflake | null } | null;
     readonly channel: TextChannel; readonly guild: Guild | null; readonly createdAt: Date; readonly editedAt: Date | null;
     readonly editable: boolean; readonly deletable: boolean; readonly partial: boolean; readonly cleanContent: string;
@@ -670,7 +674,18 @@ export class Message {
 export class MessageReaction {
     message: Message; emoji: { name: string; id: string | null; animated: boolean }; count: number | null; me: boolean;
     readonly partial: boolean; fetch(): Promise<this>;
-    users: { cache: Collection<Snowflake, User>; remove(user?: User | Snowflake): Promise<MessageReaction> };
+    /** Bot API v1: bu emojideki bütün tepkileri kaldırır (Mesajları Yönet). */
+    remove(): Promise<this>;
+    users: {
+        cache: Collection<Snowflake, User>; remove(user?: User | Snowflake): Promise<MessageReaction>;
+        /** Bot API v1: tepkiyi verenler sunucudan; v0'da önbellek. */
+        fetch(options?: { limit?: number }): Promise<Collection<Snowflake, User>>;
+    };
+}
+export class GuildEmoji {
+    id: Snowflake; name: string | null; animated: boolean; available: boolean; managed: boolean; requiresColons: boolean; guild: Guild;
+    readonly url: string | null; imageURL(): string | null; readonly identifier: string; readonly createdTimestamp: number | null; readonly createdAt: Date | null;
+    toString(): string;
 }
 export class Typing { channel: TextChannel; user: User; member: GuildMember | null; startedTimestamp: number; readonly guild: Guild | null; inGuild(): boolean; }
 
@@ -865,6 +880,8 @@ export interface ClientOptions {
 export class Client extends EventEmitter {
     constructor(options?: ClientOptions);
     options: ClientOptions;
+    /** guild.emojis.fetch() ile yüklenmiş bütün kanal emojileri. */
+    readonly emojis: { cache: Collection<Snowflake, GuildEmoji>; resolve(x: any): GuildEmoji | null; resolveId(x: any): Snowflake };
     user: ClientUser | null;
     token: string | null;
     readyTimestamp: number | null;

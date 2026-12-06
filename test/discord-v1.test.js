@@ -49,6 +49,11 @@ class DiscordV1Fake extends FakeV1 {
             'invite.create': (d) => ({ invite: { code: 'abc123', url: 'https://voxnup.com/i/abc123', channel_id: d.channel_id, room_id: d.room_id || null, creator_id: 'bot', uses: 0, max_uses: d.max_uses || 0, max_age_seconds: d.max_age_seconds, expires_at: null, created_at: null } }),
             'webhook.create': (d) => ({ webhook: { id: 'wh1', channel_id: 'g1', room_id: d.room_id, name: d.name || 'Webhook', avatar_url: '', creator_id: 'bot', created_at: null, last_used_at: null, url: 'https://voxnup.com/api/webhooks/wh1/gizli-token' } }),
             'audit.list': () => ({ items: [{ type: 'room_deleted', type_code: 12, user_id: 'u1', target_user_id: null, reason: 'temizlik', data: { room_name: 'eski' }, created_at: '2026-12-01T10:00:00.000Z' }], next_cursor: null }),
+            'message.delete_bulk': (d) => ({ changed: true, deleted_ids: d.message_ids.filter((x) => x !== 'yok') }),
+            'reaction.clear': () => ({ changed: true }),
+            'reaction.list': () => ({ items: [ALI, AYSE], next_cursor: null }),
+            'member.search': (d) => ({ items: [{ user: AYSE, channel_id: d.channel_id, nickname: 'Ayşoş', display_name: 'Ayşoş', roles: [], joined_at: null, is_owner: false, timeout_until: null }] }),
+            'emoji.list': () => ({ items: [{ id: 'em1', name: 'kedi', type: 'emoji', url: 'https://cdn.voxnup.com/channel-media/em1', animated: false, created_at: null }], next_cursor: null }),
             'interaction.respond': (d) => ({ message: d.type === 'reply' || d.type === 'update' ? message({ id: 'rep-' + d.interaction_id, author: { id: 'bot', username: 'zarbot', nickname: 'Zar', avatar_url: null, is_bot: true, webhook_id: null }, content: (d.data && d.data.content) || '', components: (d.data && d.data.components) || [], ephemeral: !!(d.data && d.data.ephemeral) }) : null }),
         });
     }
@@ -465,6 +470,37 @@ test('v1: pin/unpin + fetchPinned, createInvite (yuvarlama), createWebhook, fetc
     assert.equal(e.reason, 'temizlik');
     assert.equal(e.executor.id, client._ids.id('user', 'u1'));
     assert.equal(e.extra.room_name, 'eski');
+});
+
+test('v1: bulkDelete tek istek (message.delete_bulk), reactions.removeAll / remove / users.fetch, members.search, guild.emojis', async (t) => {
+    const { server, client } = await setup(t);
+    const ch = await client.channels.fetch(client._ids.id('channel', 'r1'));
+    const ids = ['m1', 'm2', 'yok'].map((k) => client._ids.id('message', k));
+    const deleted = await ch.bulkDelete(ids);
+    assert.deepEqual(lastReq(server, 'message.delete_bulk'), { room_id: 'r1', message_ids: ['m1', 'm2', 'yok'] });
+    assert.deepEqual(Array.from(deleted.keys()), [ids[0], ids[1]]);
+    assert.ok(!req(server, 'message.delete').length, 'tek tek silinmez');
+
+    const msg = client._messageFromV1(message({ id: 'm3', content: 'tepkili' }));
+    await msg.react('👍');
+    const reaction = msg.reactions.cache.first();
+    const users = await reaction.users.fetch();
+    assert.deepEqual(lastReq(server, 'reaction.list').emoji, { name: '👍' });
+    assert.deepEqual(users.map((u) => u.username), ['ali', 'ayse']);
+    await reaction.remove();
+    assert.deepEqual(lastReq(server, 'reaction.clear'), { message_id: 'm3', emoji: { name: '👍' } });
+    await msg.reactions.removeAll();
+    assert.deepEqual(lastReq(server, 'reaction.clear'), { message_id: 'm3' });
+
+    const guild = client.guilds.cache.first();
+    const found = await guild.members.search({ query: 'ay', limit: 5 });
+    assert.deepEqual(lastReq(server, 'member.search'), { channel_id: 'g1', query: 'ay', limit: 5 });
+    assert.equal(found.first().nickname, 'Ayşoş');
+    const emojis = await guild.emojis.fetch();
+    assert.equal(emojis.first().name, 'kedi');
+    assert.equal(emojis.first().url, 'https://cdn.voxnup.com/channel-media/em1');
+    assert.match(emojis.first().toString(), /^<:kedi:\d+>$/);
+    assert.equal(client.emojis.cache.size, 1);
 });
 
 test('v0 (eski sunucu): bileşenler, alt komutlar ve v1 yönetim işlemleri açık Türkçe hata verir', async (t) => {

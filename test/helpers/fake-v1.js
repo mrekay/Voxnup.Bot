@@ -20,6 +20,7 @@ const ALL_OPS = [
     'room.create', 'room.edit', 'room.delete', 'category.create', 'category.edit', 'category.delete', 'room.set_overwrite',
     'room.delete_overwrite', 'role.create', 'role.edit', 'role.delete', 'role.reorder', 'pin.add', 'pin.remove', 'pin.list',
     'invite.create', 'invite.list', 'invite.delete', 'webhook.create', 'webhook.list', 'webhook.edit', 'webhook.delete', 'audit.list',
+    'message.delete_bulk', 'reaction.clear', 'reaction.list', 'member.search', 'emoji.list',
     'dev.eval',
 ];
 

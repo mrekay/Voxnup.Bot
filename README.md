@@ -158,7 +158,8 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
     bağlam menüsü (`bot.contextMenu('user' | 'message', 'Ad', ctx => ctx.targetUser ...)`).
   - Üye/kanal yönetimi: `addRole` / `removeRole`, `setNickname`, `timeoutMember`, `createDM`, `react` (`msg.react`),
     konu başlıkları, `createRoom` / `editRoom` (izin kayıtlarıyla), `setPermissionOverwrite`, `createRole` / `reorderRoles`,
-    `pinMessage` / `getPins`, `createInvite`, `createWebhook`, `getAuditLog`. Ham işlem: `bot.request('op', data)`.
+    `pinMessage` / `getPins`, `createInvite`, `createWebhook`, `getAuditLog`, `deleteMessages` (toplu), `clearReactions`,
+    `getReactionUsers`, `searchMembers`, `getEmojis`. Ham işlem: `bot.request('op', data)`.
   - Hatalar `VoxApiError { code, message, details, retryAfterMs }`; hız sınırında SDK bekleyip en çok 3 kez dener.
     Kopan bağlantıda oturum sürdürülür (`resume`), kaçan olaylar gelir. Dosyalar `/api/v1/attachments` ile yüklenir.
   - Bot sesi şimdilik eski protokolde: v1 sunucusu ses sinyalleşmesini taşıyana kadar ses botunu `protocol: 'v0'` ile çalıştırın.
@@ -296,7 +297,7 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `messageReactionAdd` / `Remove` | ✅ görebildiği odalardaki her mesaj (önbellekte yoksa kısmi mesaj) |
 | `presenceUpdate` | ✅ arkadaş etkinlikleri ölçüsünde |
 | `channelCreate`, `roleCreate`, `guildUpdate` ... | ❌ olay yok |
-| `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ |
+| `channel.send`, `message.reply` (alıntılı), `edit`, `delete`, `bulkDelete`, `sendTyping` | ✅ (`bulkDelete` v1'de tek istek) |
 | `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
 | `files` (yol, adres, Buffer, `AttachmentBuilder`; 10 × 50 MB), `message.attachments` | ✅ akış (stream) ❌ |
 | `ActionRowBuilder`, `ButtonBuilder` (Premium hariç), `StringSelectMenuBuilder`, `ModalBuilder` + `TextInputBuilder`, `message.components` | ✅ v1 |
@@ -304,6 +305,9 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `ButtonInteraction`, `StringSelectMenuInteraction` (`values`), `update` / `deferUpdate`, `showModal`, `awaitModalSubmit`, `ModalSubmitInteraction.fields.getTextInputValue` | ✅ v1 |
 | `createMessageComponentCollector` / `awaitMessageComponent` (mesaj ve oda), `InteractionCollector` | ✅ v1 |
 | Anketler, çıkartmalar | ❌ |
+| `reactions.removeAll`, `reaction.remove`, `reaction.users.fetch` | ✅ v1 |
+| `guild.emojis` (`fetch()` ile dolar), `client.emojis.cache` | ✅ v1 (ekleme/düzenleme ❌) |
+| `members.search({ query, limit })` | ✅ v1 |
 | `message.react` | ✅ v1 her emoji (`<:ad:id>` dahil); v0'da ⚠️ emoji biri onunla tepki verdikten sonra |
 | `messages.fetch({ limit, before, after, around })`, `messages.fetch(id)`, `message.fetch()`, `fetchReference` | ✅ en çok 100 |
 | `message.pin` / `unpin`, `messages.fetchPinned` / `fetchPins` | ✅ v1 |
