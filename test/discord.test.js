@@ -351,12 +351,12 @@ test('Voxnup\'ta olmayan bileşenler ve sınıflar açık Türkçe hata verir; v
     const sub = Discord.toVoxnupCommand(new SlashCommandBuilder().setName('x').setDescription('x').addSubcommand((s) => s.setName('alt').setDescription('alt')));
     assert.equal(sub.options[0].type, 'subcommand');
     assert.equal(Discord.toVoxnupCommand({ name: 'Profili Gör', type: 2 }).type, 'user');
-    for (const C of ['WebhookClient', 'PollBuilder']) {
+    for (const C of ['WebhookClient']) {
         assert.throws(() => new Discord[C](), (e) => e.code === 'VOXNUP_UNSUPPORTED' && PREFIX_RE.test(e.message), C);
     }
     assert.throws(() => new Discord.ButtonBuilder().setStyle(Discord.ButtonStyle.Premium), PREFIX_RE);
     for (const C of ['ButtonBuilder', 'ActionRowBuilder', 'StringSelectMenuBuilder', 'ModalBuilder', 'TextInputBuilder',
-        'UserSelectMenuBuilder', 'RoleSelectMenuBuilder', 'ChannelSelectMenuBuilder', 'MentionableSelectMenuBuilder']) assert.ok(new Discord[C](), C);
+        'UserSelectMenuBuilder', 'RoleSelectMenuBuilder', 'ChannelSelectMenuBuilder', 'MentionableSelectMenuBuilder', 'PollBuilder']) assert.ok(new Discord[C](), C);
 });
 
 test('REST + Routes deploy betiği: istemci yokken geçici bağlantıyla kaydeder, kanal kapsamı ve bilinmeyen kimlik', async (t) => {

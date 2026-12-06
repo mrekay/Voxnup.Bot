@@ -555,5 +555,74 @@ test('v0 (eski sunucu): bileşenler, alt komutlar ve v1 yönetim işlemleri aç�
     await assert.rejects(guild.roles.create({ name: 'x' }), unsup);
     await assert.rejects(guild.channels.create({ name: 'x' }), unsup);
     await assert.rejects(ch.createInvite(), unsup);
+    await assert.rejects(ch.send({ poll: { question: { text: 'q' }, answers: [{ text: 'a' }, { text: 'b' }] } }), unsup);
     await sleep(10);
+});
+
+test('v1: anket gönderimi (PollData / PollBuilder) message.create.poll; message.poll, answers.fetchVoters, poll.end', async (t) => {
+    const { poll } = require('./helpers/fake-v1');
+    let helloIntents = null;
+    const { server, client } = await setup(t, {
+        before: (c, srv) => srv.on('action', (e) => { if (e.action === 'hello') helloIntents = e.data.intents; }),
+        clientOptions: { intents: [...INTENTS, GatewayIntentBits.GuildMessagePolls] },
+        setupServer: (srv) => Object.assign(srv.ops, {
+            'poll.voters': () => ({ items: [AYSE], next_cursor: null }),
+            'poll.end': () => ({ changed: true, poll: poll({ question: 'Ne oynayalım?', answers: [{ text: 'Okey' }, { text: '🃏 Pişti' }] }, { closed: true, closed_at: '2026-12-01T11:00:00.000Z', answers: [{ id: 1, text: 'Okey', count: 2 }, { id: 2, text: '🃏 Pişti', count: 1 }], total_voters: 3 }) }),
+        }),
+    });
+    assert.ok(helloIntents.includes('polls'), 'GuildMessagePolls → polls');
+    const ch = await client.channels.fetch(client._ids.id('channel', 'r1'));
+    const msg = await ch.send({ poll: { question: { text: 'Ne oynayalım?' }, answers: [{ text: 'Okey' }, { text: 'Pişti', emoji: '🃏' }], duration: 72, allowMultiselect: true } });
+    assert.deepEqual(lastReq(server, 'message.create').poll, { question: 'Ne oynayalım?', answers: [{ text: 'Okey' }, { text: '🃏 Pişti' }], multiple: true, duration_hours: 72 });
+    assert.equal(msg.content, '');
+    assert.equal(msg.poll.question.text, 'Ne oynayalım?');
+    assert.equal(msg.poll.allowMultiselect, true);
+    assert.deepEqual(msg.poll.answers.map((a) => [a.id, a.text, a.voteCount]), [[1, 'Okey', 0], [2, '🃏 Pişti', 0]]);
+    assert.equal(msg.poll.resultsFinalized, false);
+    assert.ok(msg.poll.expiresAt instanceof Date);
+
+    await ch.send({ poll: new Discord.PollBuilder().setQuestion({ text: 'Evet mi?' }).addAnswers({ text: 'Evet' }, { text: 'Hayır' }).setDuration(1) });
+    assert.deepEqual(lastReq(server, 'message.create').poll, { question: 'Evet mi?', answers: [{ text: 'Evet' }, { text: 'Hayır' }], duration_hours: 1 });
+    await assert.rejects(ch.send({}), (e) => e.code === 'MessageEmpty');
+
+    const voters = await msg.poll.answers.get(1).fetchVoters();
+    assert.deepEqual(lastReq(server, 'poll.voters'), { message_id: msg.voxnupKey, answer_id: 1 });
+    assert.deepEqual(voters.map((u) => u.username), ['ayse']);
+
+    const out = await msg.poll.end();
+    assert.equal(out, msg);
+    assert.deepEqual(lastReq(server, 'poll.end'), { message_id: msg.voxnupKey });
+    assert.equal(msg.poll.resultsFinalized, true);
+    assert.deepEqual(msg.poll.answers.map((a) => a.voteCount), [2, 1]);
+});
+
+test('v1 olayları: messagePollVoteAdd / messagePollVoteRemove (önbellekte sayım), poll.ended → messageUpdate', async (t) => {
+    const { poll } = require('./helpers/fake-v1');
+    const got = { add: [], remove: [] };
+    const { server, client } = await setup(t, {
+        before: (c) => {
+            c.on('messagePollVoteAdd', (a, uid) => got.add.push([a, uid]));
+            c.on('messagePollVoteRemove', (a, uid) => got.remove.push([a, uid]));
+            c.on('messageUpdate', (o, n) => { got.update = [o, n]; });
+        },
+        clientOptions: { intents: [...INTENTS, GatewayIntentBits.GuildMessagePolls] },
+    });
+    const msg = client._messageFromV1(message({ id: 'm40', poll: poll({ question: 'q', answers: [{ text: 'a' }, { text: 'b' }] }) }));
+    server.event('poll.vote_added', { message_id: 'm40', room_id: 'r1', channel_id: 'g1', user_id: 'u2', answer_id: 2 });
+    server.event('poll.vote_added', { message_id: 'm99', room_id: 'r1', channel_id: 'g1', user_id: 'u2', answer_id: 1 });
+    server.event('poll.vote_removed', { message_id: 'm40', room_id: 'r1', channel_id: 'g1', user_id: 'u2', answer_id: 2 });
+    server.event('poll.ended', { message_id: 'm40', room_id: 'r1', channel_id: 'g1', ended_by: 'u1',
+        poll: poll({ question: 'q', answers: [{ text: 'a' }, { text: 'b' }] }, { closed: true, answers: [{ id: 1, text: 'a', count: 4 }, { id: 2, text: 'b', count: 0 }] }) });
+    for (let i = 0; i < 50 && !got.update; i++) await sleep(20);
+    const [a1, uid] = got.add[0];
+    assert.equal(a1.id, 2);
+    assert.equal(a1.poll.message, msg);
+    assert.equal(uid, client._ids.id('user', 'u2'));
+    assert.equal(got.add[1][0].partial, true, 'önbellekte olmayan mesaj: kısmi şık');
+    assert.equal(got.remove[0][0].voteCount, 0, 'ekle + kaldır → 0');
+    const [old, now] = got.update;
+    assert.equal(now, msg);
+    assert.equal(old.poll.resultsFinalized, false);
+    assert.equal(now.poll.resultsFinalized, true);
+    assert.equal(now.poll.answers.get(1).voteCount, 4);
 });

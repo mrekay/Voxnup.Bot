@@ -67,6 +67,7 @@ export const Events: {
     readonly ClientReady: 'clientReady'; readonly Ready: 'ready';
     readonly MessageCreate: 'messageCreate'; readonly MessageUpdate: 'messageUpdate'; readonly MessageDelete: 'messageDelete';
     readonly MessageReactionAdd: 'messageReactionAdd'; readonly InteractionCreate: 'interactionCreate';
+    readonly MessagePollVoteAdd: 'messagePollVoteAdd'; readonly MessagePollVoteRemove: 'messagePollVoteRemove';
     readonly GuildCreate: 'guildCreate'; readonly GuildMemberAdd: 'guildMemberAdd'; readonly VoiceStateUpdate: 'voiceStateUpdate';
     readonly TypingStart: 'typingStart'; readonly Error: 'error'; readonly Warn: 'warn'; readonly Debug: 'debug';
     readonly ShardDisconnect: 'shardDisconnect'; readonly ShardResume: 'shardResume'; readonly ShardReady: 'shardReady';
@@ -349,6 +350,39 @@ export class ContextMenuCommandBuilder {
     toJSON(): object;
 }
 export class WebhookClient { constructor(...a: any[]); }
+/** Anket girdisi (Bot API v1). duration saat: 1, 4, 8, 24 (varsayılan), 72, 168. Emoji yalnız Unicode (metnin başına eklenir). */
+export interface PollData {
+    question: { text: string } | string;
+    answers: Array<{ text?: string; emoji?: string | { id?: Snowflake | null; name?: string | null } } | { poll_media: { text?: string; emoji?: any } } | string>;
+    duration?: number; allowMultiselect?: boolean; layoutType?: number;
+}
+export class PollBuilder {
+    constructor(data?: any);
+    setQuestion(q: string | { text: string }): this;
+    addAnswers(...answers: Array<{ text?: string; emoji?: any } | Array<{ text?: string; emoji?: any }>>): this;
+    setAnswers(...answers: Array<{ text?: string; emoji?: any } | Array<{ text?: string; emoji?: any }>>): this;
+    spliceAnswers(index: number, deleteCount: number, ...answers: Array<{ text?: string; emoji?: any }>): this;
+    clearAnswers(): this;
+    setDuration(hours: number): this; setAllowMultiselect(v?: boolean): this; setLayoutType(t: number): this;
+    toJSON(): any;
+}
+export const PollLayoutType: { readonly Default: 1 };
+/** Mesaj anketi (Bot API v1). Bot oy veremez; end() erken bitirir. Kısmi: önbellekte olmayan mesajın oy olayı. */
+export class Poll {
+    readonly client: Client; readonly message: Message; readonly partial: boolean;
+    question: { text: string | null }; answers: Collection<number, PollAnswer>; allowMultiselect: boolean; layoutType: 1;
+    expiresTimestamp: number | null; readonly expiresAt: Date | null; resultsFinalized: boolean;
+    readonly messageId: Snowflake | null; readonly channelId: Snowflake | null; readonly guildId: Snowflake | null;
+    /** Botun kendi anketi ya da Mesajları Yönet. */
+    end(): Promise<Message>;
+    fetch(): Promise<Poll>;
+}
+export class PollAnswer {
+    readonly client: Client; readonly poll: Poll; readonly partial: boolean;
+    id: number; text: string | null; emoji: null; voteCount: number;
+    voters: { cache: Collection<Snowflake, User>; fetch(options?: { limit?: number }): Promise<Collection<Snowflake, User>> };
+    fetchVoters(options?: { limit?: number }): Promise<Collection<Snowflake, User>>;
+}
 
 // ------------------------------------------------------------------ yapılar
 export type MessageOptions = string | {
@@ -357,7 +391,8 @@ export type MessageOptions = string | {
     /** Bot API v1: { parse, users, roles, repliedUser } Voxnup allowed_mentions'a çevrilir; v0'da yok sayılır. */ allowedMentions?: any; /** Voxnup "/tts" ile sesli okunur. */ tts?: boolean;
     /** En çok 10 dosya, her biri 50 MB (kanal odasında "Dosya Ekle" izni). */ files?: AttachmentPayload[];
     /** Bot API v1 (eski sunucuda boş değilse hata). */ components?: (ActionRowBuilder | APIActionRowComponent)[];
-    /** Desteklenmez: boş değilse hata. */ attachments?: any[]; poll?: any; stickers?: any[];
+    /** Bot API v1 anketi (tek başına: content, embeds, files, components ile olmaz; eski sunucuda hata). */ poll?: PollData | PollBuilder;
+    /** Desteklenmez: boş değilse hata. */ attachments?: any[]; stickers?: any[];
 };
 export type InteractionReplyOptions = MessageOptions | {
     content?: string; embeds?: (EmbedBuilder | APIEmbed)[]; ephemeral?: boolean; flags?: number | string | (number | string)[];
@@ -649,7 +684,7 @@ export class Message {
     id: Snowflake; /** Voxnup mesaj anahtarı. */ readonly voxnupKey: string; channelId: Snowflake; guildId: Snowflake | null;
     content: string; author: User; member: GuildMember | null; webhookId: Snowflake | null; system: boolean;
     createdTimestamp: number; editedTimestamp: number | null; tts: boolean; pinned: boolean; type: number;
-    mentions: MessageMentions; embeds: Embed[]; reactions: { cache: Collection<string, MessageReaction>; /** Bot API v1 (Mesajları Yönet). */ removeAll(): Promise<Message> }; /** Bot API v1 bileşenleri. */ components: ActionRow[]; attachments: Collection<Snowflake, Attachment>; stickers: Collection<Snowflake, never>;
+    mentions: MessageMentions; embeds: Embed[]; /** Bot API v1 anketi (yoksa null). */ poll: Poll | null; reactions: { cache: Collection<string, MessageReaction>; /** Bot API v1 (Mesajları Yönet). */ removeAll(): Promise<Message> }; /** Bot API v1 bileşenleri. */ components: ActionRow[]; attachments: Collection<Snowflake, Attachment>; stickers: Collection<Snowflake, never>;
     reference: { messageId: Snowflake; channelId: Snowflake; guildId: Snowflake | null } | null;
     readonly channel: TextChannel; readonly guild: Guild | null; readonly createdAt: Date; readonly editedAt: Date | null;
     readonly editable: boolean; readonly deletable: boolean; readonly partial: boolean; readonly cleanContent: string;
@@ -858,6 +893,9 @@ export interface ClientEvents {
     messageDeleteBulk: [messages: Collection<Snowflake, Message>, channel: TextChannel];
     messageReactionRemoveAll: [message: Message, reactions: Collection<string, MessageReaction>];
     messageReactionRemoveEmoji: [reaction: MessageReaction];
+    /** Bot API v1, GuildMessagePolls / DirectMessagePolls intent'i. Önbellekteki anketin voteCount'u güncellenir; yoksa şık kısmi. Anketin bitişi messageUpdate ile gelir (poll.resultsFinalized). */
+    messagePollVoteAdd: [pollAnswer: PollAnswer, userId: Snowflake];
+    messagePollVoteRemove: [pollAnswer: PollAnswer, userId: Snowflake];
     /** Bot API v1, AutoModerationExecution (ya da GuildModeration) intent'i. */
     autoModerationActionExecution: [execution: AutoModerationActionExecution];
     /** Bot API v1, GuildModeration (ya da AutoModerationExecution) intent'i; "Denetim Kaydını Görüntüle" izni. */

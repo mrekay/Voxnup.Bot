@@ -20,7 +20,7 @@ const ALL_OPS = [
     'room.create', 'room.edit', 'room.delete', 'category.create', 'category.edit', 'category.delete', 'room.set_overwrite',
     'room.delete_overwrite', 'role.create', 'role.edit', 'role.delete', 'role.reorder', 'pin.add', 'pin.remove', 'pin.list',
     'invite.create', 'invite.list', 'invite.delete', 'webhook.create', 'webhook.list', 'webhook.edit', 'webhook.delete', 'audit.list',
-    'message.delete_bulk', 'reaction.clear', 'reaction.list', 'member.search', 'emoji.list',
+    'message.delete_bulk', 'reaction.clear', 'reaction.list', 'member.search', 'emoji.list', 'poll.end', 'poll.voters',
     'dev.eval',
 ];
 
@@ -37,6 +37,15 @@ function channel() {
         ],
         threads: [],
     };
+}
+
+/** message.create {poll} → v1 Poll (sayımlar 0). */
+function poll(p, o) {
+    return Object.assign({
+        question: p.question, answers: p.answers.map((a, i) => ({ id: i + 1, text: a.text, count: 0 })),
+        multiple: !!p.multiple, duration_hours: p.duration_hours || 24, expires_at: '2026-12-02T10:00:00.000Z',
+        closed_at: null, closed: false, total_voters: 0,
+    }, o || {});
 }
 
 function message(o) {
@@ -62,7 +71,7 @@ class FakeV1 extends FakeVoxnup {
         this.capabilities = { ops: ALL_OPS.slice(), events: [], features: ['components', 'modals', 'subcommands', 'autocomplete', 'resume'] };
         this.msgSeq = 100;
         this.ops = {
-            'message.create': (d) => ({ message: message({ id: 'm' + (++this.msgSeq), room_id: d.room_id, author: BOT_USER, content: d.content || '', components: d.components || [], nonce: d.nonce || null, embeds: d.embeds || [] }) }),
+            'message.create': (d) => ({ message: message({ id: 'm' + (++this.msgSeq), room_id: d.room_id, author: BOT_USER, content: d.content || '', components: d.components || [], nonce: d.nonce || null, embeds: d.embeds || [], ...(d.poll ? { poll: poll(d.poll) } : {}) }) }),
             'message.edit': (d) => ({ message: message({ id: d.message_id, author: BOT_USER, content: d.content || '', components: d.components || [] }) }),
             'command.set': (d) => ({ items: d.commands.map((c, i) => Object.assign({ id: 'c' + i }, c)), next_cursor: null }),
             'interaction.respond': () => ({ message: null }),
@@ -169,4 +178,4 @@ class FakeV1 extends FakeVoxnup {
     }
 }
 
-module.exports = { FakeV1, BOT_KEY, BOT_USER, API_KEY, TOKEN, message, channel, ALL_OPS };
+module.exports = { FakeV1, BOT_KEY, BOT_USER, API_KEY, TOKEN, message, channel, poll, ALL_OPS };

@@ -51,7 +51,49 @@ export type VoxFileSource = string | Uint8Array | {
 };
 
 /** Mesaj içeriği: metin ya da { content, embeds, files }. */
-export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[]; components?: VoxComponentLike[]; replyTo?: string; allowedMentions?: any; tts?: boolean };
+export type VoxMessageContent = string | { content?: string; embeds?: VoxEmbedLike[]; files?: VoxFileSource[]; components?: VoxComponentLike[]; replyTo?: string; allowedMentions?: any; tts?: boolean; poll?: VoxPollInput | PollBuilder };
+
+/**
+ * Anket girdisi (Bot API v1; yalnız sendMessage / sendDirectMessage). Anket tek başına gider: content, embeds,
+ * files, components ve tts ile birlikte verilemez. Soru 1-300, şık 2-10 adet ve 1-55 karakter (Unicode emoji
+ * metnin başına eklenir), süre 1 / 4 / 8 / 24 (varsayılan) / 72 / 168 saat. discord.js biçimi de olur.
+ */
+export interface VoxPollInput {
+    question: string | { text: string };
+    answers: Array<string | { text: string; emoji?: string | { name?: string; id?: string } }>;
+    /** Birden çok şık seçilebilsin (varsayılan false). allowMultiselect de olur. */
+    multiple?: boolean;
+    allowMultiselect?: boolean;
+    /** Saat. duration_hours / duration da olur. */
+    durationHours?: 1 | 4 | 8 | 24 | 72 | 168;
+}
+/** Mesajdaki anket. Bot oy veremez; sayımlar okunduğu andakidir (canlı: onPollVote / onPollVoteRemove). */
+export interface VoxPoll {
+    question: string;
+    /** id 1'den başlar (şık sırası). */
+    answers: Array<{ id: number; text: string; count: number }>;
+    multiple: boolean;
+    durationHours: number;
+    expiresAt: string | null;
+    /** Erken bitirildiyse ISO zaman. */
+    closedAt: string | null;
+    /** Oylama bitti mi (erken bitirildi ya da süresi doldu). */
+    closed: boolean;
+    totalVoters: number;
+}
+export interface VoxPollVote { messageKey: string; roomKey: string; channelKey: string; userKey: string; answerId: number }
+export declare class PollBuilder {
+    constructor(data?: Partial<VoxPollInput>);
+    setQuestion(question: string): this;
+    addAnswers(...answers: Array<string | { text: string; emoji?: string } | Array<string | { text: string; emoji?: string }>>): this;
+    setAnswers(...answers: Array<string | { text: string; emoji?: string } | Array<string | { text: string; emoji?: string }>>): this;
+    setMultiple(multiple?: boolean): this;
+    setAllowMultiselect(multiple?: boolean): this;
+    /** Saat: 1, 4, 8, 24, 72 ya da 168. */
+    setDuration(hours: number): this;
+    setDurationHours(hours: number): this;
+    toJSON(): { question: string; answers: Array<{ text: string }>; multiple?: boolean; duration_hours?: number };
+}
 /** Yanıt içeriği: metin ya da { content, embeds, ephemeral }. ephemeral yalnız slash yanıtında anlamlıdır. */
 export type VoxReplyContent = string | { content?: string; embeds?: VoxEmbedLike[]; ephemeral?: boolean };
 
@@ -102,6 +144,10 @@ export interface VoxMessage {
     edit(text: VoxMessageContent): Promise<VoxSendResult | null>;
     /** Tepki ekler (Bot API v1) */
     react(emoji: string | VoxEmojiInput): Promise<{ changed: boolean }>;
+    /** Anket (yoksa null). Bot API v1'de anketli mesajın text'i boştur. */
+    poll: VoxPoll | null;
+    /** Anketi erken bitirir (Bot API v1). */
+    endPoll(): Promise<{ changed: boolean; poll: VoxPoll | null }>;
     /** Düğme / seçim menüsü satırları */
     components: VoxActionRow[];
     /** Yanıtlanan mesajın anahtarı */
@@ -432,7 +478,8 @@ export type VoxEventName =
     | 'voiceReady' | 'voiceFailed' | 'voiceStart' | 'voiceEnd' | 'voiceLeave' | 'voiceSpeakChanged'
     | 'component' | 'modalSubmit' | 'autocomplete' | 'memberUpdated' | 'voiceStateUpdate' | 'threadCreate' | 'threadUpdate'
     | 'threadDelete' | 'pinUpdate' | 'commandsChanged' | 'channelInfo' | 'interactionUnknown'
-    | 'messagesDeleted' | 'reactionsCleared' | 'presenceUpdate' | 'automodTrigger' | 'auditLogEntry' | 'stageUpdate';
+    | 'messagesDeleted' | 'reactionsCleared' | 'presenceUpdate' | 'automodTrigger' | 'auditLogEntry' | 'stageUpdate'
+    | 'pollVote' | 'pollVoteRemove' | 'pollEnd';
 
 // ------------------------------------------------------------------ Bot API v1
 /** v1 hatası (ops.md §3). code ör. 'missing_permission', 'hierarchy', 'not_found', 'rate_limited', 'not_supported'. */
@@ -725,7 +772,7 @@ export declare class VoxBot {
     // --- Bot API v1 (eski sunucuda bu yöntemler VoxApiError 'not_supported' ile reddeder)
     /** Protokol seçimi: 'auto' (varsayılan; v1 yoksa v0) ya da 'v0' (hello gönderilmez). */
     protocol?: 'auto' | 'v0';
-    /** hello intents (varsayılan: channels, members, messages, message_content, dm, reactions, typing, voice, interactions) */
+    /** hello intents (varsayılan: channels, members, messages, message_content, dm, reactions, polls, typing, voice, interactions) */
     intents?: string[];
     /** Sunucu hata metinlerinin dili */
     locale?: 'tr' | 'en' | 'de' | 'ru' | 'az';
@@ -755,6 +802,10 @@ export declare class VoxBot {
     clearReactions(messageKey: string, emoji?: string | VoxEmojiInput): Promise<{ changed: boolean }>;
     /** Tepkiyi verenler (Bot API v1). all: bütün sayfalar. */
     getReactionUsers(messageKey: string, emoji: string | VoxEmojiInput, options?: { limit?: number; all?: boolean }): Promise<VoxUser[]>;
+    /** Anketi erken bitirir (Bot API v1): botun kendi anketi ya da Mesajları Yönet. Zaten bittiyse changed:false. */
+    endPoll(messageKey: string): Promise<{ changed: boolean; poll: VoxPoll | null }>;
+    /** Bir şıkka oy verenler (Bot API v1). all: bütün sayfalar. */
+    getPollVoters(messageKey: string, answerId: number, options?: { limit?: number; all?: boolean }): Promise<VoxUser[]>;
     /** Toplu silme (Bot API v1; 2–100 mesaj, Mesajları Yönet). Silinen anahtarlar. */
     deleteMessages(roomKey: string, messageKeys: string[], reason?: string): Promise<string[]>;
     muteUser(roomKey: string, userKey: string, on?: boolean): boolean;
@@ -809,6 +860,12 @@ export declare class VoxBot {
     onMessagesDeleted?(info: { roomKey: string; channelKey: string; messageKeys: string[] }): void;
     /** Tepkiler temizlendi (emoji null: hepsi). */
     onReactionsCleared?(info: { roomKey: string; channelKey: string; messageKey: string; emoji: { name: string | null; id: string | null } | null }): void;
+    /** Ankete oy verildi (intents'te 'polls'; şık başına bir olay). */
+    onPollVote?(vote: VoxPollVote): void;
+    /** Anket oyu geri alındı (oyunu değiştirende önce bu gelir). */
+    onPollVoteRemove?(vote: VoxPollVote): void;
+    /** Anket erken bitirildi (süresi kendiliğinden dolunca olay yok: poll.expiresAt). */
+    onPollEnd?(info: { messageKey: string; roomKey: string; channelKey: string; endedBy: string | null; poll: VoxPoll | null }): void;
     /** Başkasının durumu (intents'te 'presence'; ayrıcalıklı). */
     onPresenceUpdate?(p: { userKey: string; status: 'online' | 'idle' | 'dnd' | 'offline'; activity: { type: 'playing' | 'listening' | 'custom'; text: string; icon_url?: string } | null }): void;
     /** AutoMod tetiklendi (intents'te 'moderation'). */
@@ -936,6 +993,7 @@ declare const _default: {
     StringSelectMenuBuilder: typeof StringSelectMenuBuilder;
     TextInputBuilder: typeof TextInputBuilder;
     ModalBuilder: typeof ModalBuilder;
+    PollBuilder: typeof PollBuilder;
     ButtonStyle: typeof ButtonStyle;
     TextInputStyle: typeof TextInputStyle;
     ComponentType: typeof ComponentType;

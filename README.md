@@ -160,6 +160,12 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
     konu başlıkları, `createRoom` / `editRoom` (izin kayıtlarıyla), `setPermissionOverwrite`, `createRole` / `reorderRoles`,
     `pinMessage` / `getPins`, `createInvite`, `createWebhook`, `getAuditLog`, `deleteMessages` (toplu), `clearReactions`,
     `getReactionUsers`, `searchMembers`, `getEmojis`. Ham işlem: `bot.request('op', data)`.
+  - Yerleşik anketler: `sendMessage({ poll: { question, answers: ['A', { text: 'B', emoji: '🍕' }], multiple, durationHours } })`
+    ya da `new PollBuilder().setQuestion('?').addAnswers('A', 'B').setDuration(24)`. Soru 300, 2-10 şık (55 karakter),
+    süre 1/4/8/24/72/168 saat; anket tek başına gider (metin, embed, dosya, bileşen olmaz). `msg.poll`
+    (`answers[{ id, text, count }]`, `closed`, `totalVoters`), `endPoll(mesaj)` / `msg.endPoll()` (kendi anketi ya da
+    Mesajları Yönet), `getPollVoters(mesaj, şıkId)`. Olaylar (`polls` intent'i, varsayılan açık): `pollVote`,
+    `pollVoteRemove` (şık başına; oy değişince önce kaldırılan), `pollEnd` (erken bitirme). Bot oy veremez.
   - Olaylar: `messagesDeleted` (toplu silme), `reactionsCleared`, `stageUpdate`; `intents`'e `'presence'` eklenirse
     `presenceUpdate`, `'moderation'` eklenirse `automodTrigger` ve `auditLogEntry`. `bot.apiInfo.application`: geliştirici kaydı.
   - Hatalar `VoxApiError { code, message, details, retryAfterMs }`; hız sınırında SDK bekleyip en çok 3 kez dener.
@@ -308,7 +314,8 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `UserSelectMenuBuilder`, `RoleSelectMenuBuilder`, `ChannelSelectMenuBuilder` (metin/ses/sahne tipleri), `MentionableSelectMenuBuilder`; `users` / `members` / `roles` / `channels` | ✅ v1 |
 | `ButtonInteraction`, `StringSelectMenuInteraction` (`values`), `update` / `deferUpdate`, `showModal`, `awaitModalSubmit`, `ModalSubmitInteraction.fields.getTextInputValue` | ✅ v1 |
 | `createMessageComponentCollector` / `awaitMessageComponent` (mesaj ve oda), `InteractionCollector` | ✅ v1 |
-| Anketler, çıkartmalar | ❌ |
+| Anketler: `poll` (PollData / `PollBuilder`), `message.poll` (`answers`, `voteCount`, `end()`, `answers.get(id).fetchVoters()`), `messagePollVoteAdd` / `Remove` (`GuildMessagePolls` / `DirectMessagePolls` intent'i), bitiş `messageUpdate` ile | ✅ v1 (şık emojisi yalnız Unicode) |
+| Çıkartmalar | ❌ |
 | `reactions.removeAll`, `reaction.remove`, `reaction.users.fetch` | ✅ v1 |
 | `guild.emojis` (`fetch()` ile dolar), `client.emojis.cache` | ✅ v1 (ekleme/düzenleme ❌) |
 | `members.search({ query, limit })` | ✅ v1 |
@@ -396,6 +403,7 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
 - Bot API v1 (negotiated with `hello`, falls back to the old protocol on older servers): buttons and select menus
   (`components`, `bot.component()`), modals (`ctx.showModal`, `bot.modal()`), subcommands, autocomplete, context-menu
   commands, role/nickname/timeout/DM/reactions, rooms/categories/overwrites/roles/pins/invites/webhooks/audit log,
+  native polls (`sendMessage({ poll })`, `PollBuilder`, `msg.poll`, `endPoll`, `getPollVoters`, `pollVote` / `pollVoteRemove` / `pollEnd`),
   `bot.request(op, data)`, typed `VoxApiError`, session resume.
 - Run an unmodified Bot Manager bot file: `npx voxnup-bot bots/x.js --config bots/x.json [--env beta]`.
 - Bot voice: `await bot.voice.join(roomKey)`, `bot.voice.play(urlOrFile, { volume, loop })`, pause/resume/stop/setVolume/leave.
@@ -410,7 +418,8 @@ bot.login(); // reads VOXNUP_API_KEY / VOXNUP_TOKEN
   Collection and formatters, guild/channel/role caches filled before `ready`, `members.fetch()`, `messages.fetch()`,
   kick/ban/bans, `guildMemberRemove`, file attachments (`files`, `AttachmentBuilder`); on a Bot API v1 server also
   components, modals, collectors, subcommands, autocomplete, context menus, role/nickname editing, channel/role
-  management, pins, invites, webhooks and audit logs. Unsupported APIs (user/role select menus, polls...) throw
+  management, pins, invites, webhooks, audit logs and polls (`poll`, `message.poll`, `messagePollVoteAdd/Remove`).
+  Unsupported APIs (stickers, webhook clients...) throw
   `Voxnup'ta henüz desteklenmiyor: …`. The Discord token is ignored; credentials come from
   `'voxnup.<apiKey>.<token>'`, `new Client({ voxnup: { apiKey, token } })` or `VOXNUP_API_KEY` / `VOXNUP_TOKEN`.
   IDs are deterministic 19-digit snowflakes derived from Voxnup keys (type-tagged SHA-1), persisted under

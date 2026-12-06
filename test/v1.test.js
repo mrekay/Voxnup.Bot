@@ -506,3 +506,76 @@ test('etkileşim: defer → reply defer satırını doldurur, followUp, editRepl
         }),
     });
 });
+
+test('anket: sendMessage({ poll }) / PollBuilder → message.create.poll; msg.poll, endPoll, getPollVoters; poll.* olayları', async () => {
+    const { PollBuilder } = require('..');
+    const { poll } = require('./helpers/fake-v1');
+    await withBot(async (bot, server) => {
+        const hello = server.requests.find((r) => r.action === 'hello');
+        assert.ok(hello.data.intents.includes('polls'), 'varsayılan intent\'lerde polls');
+        const sent = await bot.sendMessage({ poll: { question: 'Ne oynayalım?', answers: ['Okey', { text: 'Pişti', emoji: '🃏' }], multiple: true, durationHours: 72 } }, 'r1');
+        const req = server.requests.find((r) => r.action === 'message.create');
+        assert.deepEqual(req.data.poll, { question: 'Ne oynayalım?', answers: [{ text: 'Okey' }, { text: '🃏 Pişti' }], multiple: true, duration_hours: 72 });
+        assert.equal(req.data.content, undefined, 'anketle içerik gitmez');
+        assert.equal(sent.message.poll.question, 'Ne oynayalım?');
+        assert.deepEqual(sent.message.poll.answers.map((a) => [a.id, a.count]), [[1, 0], [2, 0]]);
+        assert.equal(sent.message.poll.closed, false);
+
+        await bot.sendMessage({ poll: new PollBuilder().setQuestion('Evet mi?').addAnswers('Evet', 'Hayır').setDuration(1) }, 'r1');
+        const req2 = server.requests.filter((r) => r.action === 'message.create')[1];
+        assert.deepEqual(req2.data.poll, { question: 'Evet mi?', answers: [{ text: 'Evet' }, { text: 'Hayır' }], duration_hours: 1 });
+
+        Object.assign(server.ops, {
+            'poll.end': (d) => ({ changed: true, poll: poll({ question: 'Ne oynayalım?', answers: [{ text: 'Okey' }, { text: 'Pişti' }] }, { closed: true, closed_at: '2026-12-01T11:00:00.000Z', total_voters: 1, answers: [{ id: 1, text: 'Okey', count: 1 }, { id: 2, text: 'Pişti', count: 0 }] }) }),
+            'poll.voters': () => ({ items: [{ id: 'u2', username: 'ayse', nickname: 'Ayşe', avatar_url: null, is_bot: false, webhook_id: null }], next_cursor: null }),
+        });
+        const ended = await sent.message.endPoll();
+        assert.equal(server.requests.find((r) => r.action === 'poll.end').data.message_id, sent.messageKey);
+        assert.deepEqual([ended.changed, ended.poll.closed, ended.poll.totalVoters, ended.poll.answers[0].count], [true, true, 1, 1]);
+        const voters = await bot.getPollVoters(sent.messageKey, 1, { limit: 10 });
+        assert.deepEqual(server.requests.find((r) => r.action === 'poll.voters').data, { message_id: sent.messageKey, answer_id: 1, limit: 10 });
+        assert.equal(voters[0].username, 'ayse');
+
+        const v = nextEvent(bot, 'pollVote');
+        server.event('poll.vote_added', { message_id: 'm7', room_id: 'r1', channel_id: 'g1', user_id: 'u2', answer_id: 2 });
+        assert.deepEqual(await v, { messageKey: 'm7', roomKey: 'r1', channelKey: 'g1', userKey: 'u2', answerId: 2 });
+        const vr = nextEvent(bot, 'pollVoteRemove');
+        server.event('poll.vote_removed', { message_id: 'm7', room_id: 'r1', channel_id: 'g1', user_id: 'u2', answer_id: 2 });
+        assert.equal((await vr).answerId, 2);
+        const pe = nextEvent(bot, 'pollEnd');
+        server.event('poll.ended', { message_id: 'm7', room_id: 'r1', channel_id: 'g1', ended_by: 'u1', poll: poll({ question: 'q', answers: [{ text: 'a' }, { text: 'b' }] }, { closed: true }) });
+        const e = await pe;
+        assert.deepEqual([e.messageKey, e.endedBy, e.poll.closed, e.poll.answers.length], ['m7', 'u1', true, 2]);
+
+        const got = nextEvent(bot, 'message');
+        server.event('message.created', { message: message({ id: 'm8', poll: poll({ question: 'Gelen', answers: [{ text: 'x' }, { text: 'y' }] }) }) });
+        const msg = (await got)[4];
+        assert.equal(msg.poll.question, 'Gelen');
+        assert.equal(typeof msg.endPoll, 'function');
+    });
+});
+
+test('anket v0 (eski sunucu): sendMessage({ poll }) açık hatayla reddedilir; v0 eki msg.poll olur', async () => {
+    const server = await new FakeV1().listen();
+    server.v1 = false;
+    const dir = tmpDir();
+    const bot = new VoxBot(server.botOptions({ stateDir: dir, assetsDir: dir, helloTimeoutMs: 200 }));
+    try {
+        await bot.login();
+        await delay(300);
+        await assert.rejects(bot.sendMessage({ poll: { question: 'q', answers: ['a', 'b'] } }, 'r1'), (e) => e.code === 'not_supported');
+        await assert.rejects(bot.endPoll('m1'), (e) => e.code === 'not_supported');
+        // v0 mesajında anket eki (PollManager biçimi + results) msg.poll olur.
+        const got = nextEvent(bot, 'message');
+        server.broadcast({ operation: 'new_message', data: {
+            room_id: 'r1', channel_key: 'g1', sender_id: 'u1', sender_name: 'Ali', message_text: '📊 q', message_key: 'm5', is_channel: 1,
+            attachments: [{ type: 'poll', data: { question: 'q', answers: [{ id: 1, text: 'a' }, { id: 2, text: 'b' }], multiple: false, duration_hours: 24,
+                expires_at: '2020-01-01T00:00:00.000Z', closed_at: null }, results: { counts: { 2: 3 }, voters: 3 } }],
+        } });
+        const msg = (await got)[4];
+        assert.deepEqual([msg.poll.answers.map((a) => a.count), msg.poll.totalVoters, msg.poll.closed], [[0, 3], 3, true]);
+    } finally {
+        await bot.stop();
+        await server.close();
+    }
+});
