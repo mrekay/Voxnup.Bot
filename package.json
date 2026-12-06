@@ -1,6 +1,6 @@
 {
   "name": "@voxnup/bot",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0",
   "description": "Voxnup botlarını Node.js ile yazmak için resmi kütüphane (komutlar, slash komutları, embed'ler, kalıcı hafıza).",
   "license": "MIT",
   "repository": {

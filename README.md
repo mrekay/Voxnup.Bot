@@ -4,7 +4,7 @@ Voxnup botlarını **Node.js ile** yazmak için resmi kütüphane. Bot Manager'd
 çekirdek dosya), ama gerçek Node'da: npm paketleri, çok dosyalı projeler, TypeScript, kendi
 sunucun ve araçların.
 
-> Durum: `1.0.0-beta.1`, npm'de yayında ([@voxnup/bot](https://www.npmjs.com/package/@voxnup/bot)).
+> Durum: `1.0.0`, npm'de yayında ([@voxnup/bot](https://www.npmjs.com/package/@voxnup/bot)). Bot API v1 ile çalışır.
 
 [English](#english) aşağıda.
 
@@ -398,7 +398,7 @@ MIT
 
 `@voxnup/bot` is the official Node.js library for writing [Voxnup](https://voxnup.com) bots. It runs the very
 same SDK core as Bot Manager, on real Node: npm packages, multi-file projects, TypeScript.
-Published on npm (`1.0.0-beta.1`; `1.0.0-beta.2` adds Bot API v1): `npm install @voxnup/bot`.
+Published on npm (`1.0.0`, Bot API v1): `npm install @voxnup/bot`.
 
 ```js
 const { VoxBot, EmbedBuilder } = require('@voxnup/bot'); // or: import { VoxBot } from '@voxnup/bot'
