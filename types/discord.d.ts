@@ -298,11 +298,39 @@ export class ButtonComponent extends Component<APIButtonComponent> { readonly cu
 export class StringSelectMenuComponent extends Component<APIStringSelectComponent> { readonly customId: string; readonly placeholder: string | null; readonly minValues: number | null; readonly maxValues: number | null; readonly options: APISelectMenuOption[]; readonly disabled: boolean; }
 export class TextInputComponent extends Component<APITextInputComponent> { readonly customId: string; readonly value: string; }
 export class ActionRow<T = ButtonComponent | StringSelectMenuComponent> extends Component<APIActionRowComponent> { readonly components: T[]; }
-/** Desteklenmez: oluşturulunca "Voxnup'ta henüz desteklenmiyor" hatası. */
-export class UserSelectMenuBuilder { constructor(...a: any[]); }
-export class RoleSelectMenuBuilder { constructor(...a: any[]); }
-export class ChannelSelectMenuBuilder { constructor(...a: any[]); }
-export class MentionableSelectMenuBuilder { constructor(...a: any[]); }
+/** Varlık menüsü varsayılanı (Discord kimliği). */
+export interface APISelectMenuDefaultValue { id: Snowflake; type: 'user' | 'role' | 'channel'; }
+/** Varlık seçim menüleri (Bot API v1): seçenekleri Voxnup istemcisi sunucudan alır. */
+declare class BaseEntitySelectMenuBuilder extends ComponentBuilder<any> {
+    setCustomId(id: string): this; setPlaceholder(p: string): this; setMinValues(n: number): this; setMaxValues(n: number): this; setDisabled(d?: boolean): this;
+}
+export class UserSelectMenuBuilder extends BaseEntitySelectMenuBuilder {
+    constructor(data?: any); addDefaultUsers(...ids: (Snowflake | Snowflake[])[]): this; setDefaultUsers(...ids: (Snowflake | Snowflake[])[]): this;
+    static from(other: any): UserSelectMenuBuilder;
+}
+export class RoleSelectMenuBuilder extends BaseEntitySelectMenuBuilder {
+    constructor(data?: any); addDefaultRoles(...ids: (Snowflake | Snowflake[])[]): this; setDefaultRoles(...ids: (Snowflake | Snowflake[])[]): this;
+    static from(other: any): RoleSelectMenuBuilder;
+}
+/** Yalnız GuildText / GuildAnnouncement (metin), GuildVoice, GuildStageVoice tipleri Voxnup oda tiplerine geçer. */
+export class ChannelSelectMenuBuilder extends BaseEntitySelectMenuBuilder {
+    constructor(data?: any); addDefaultChannels(...ids: (Snowflake | Snowflake[])[]): this; setDefaultChannels(...ids: (Snowflake | Snowflake[])[]): this;
+    addChannelTypes(...t: (number | number[])[]): this; setChannelTypes(...t: (number | number[])[]): this;
+    static from(other: any): ChannelSelectMenuBuilder;
+}
+export class MentionableSelectMenuBuilder extends BaseEntitySelectMenuBuilder {
+    constructor(data?: any); addDefaultUsers(...ids: (Snowflake | Snowflake[])[]): this; addDefaultRoles(...ids: (Snowflake | Snowflake[])[]): this;
+    setDefaultValues(...v: (APISelectMenuDefaultValue | APISelectMenuDefaultValue[])[]): this;
+    static from(other: any): MentionableSelectMenuBuilder;
+}
+declare class BaseSelectMenuComponent extends Component<any> {
+    readonly customId: string; readonly placeholder: string | null; readonly minValues: number | null; readonly maxValues: number | null;
+    readonly disabled: boolean; readonly defaultValues: APISelectMenuDefaultValue[];
+}
+export class UserSelectMenuComponent extends BaseSelectMenuComponent { }
+export class RoleSelectMenuComponent extends BaseSelectMenuComponent { }
+export class MentionableSelectMenuComponent extends BaseSelectMenuComponent { }
+export class ChannelSelectMenuComponent extends BaseSelectMenuComponent { readonly channelTypes: number[]; }
 /** Gönderilecek dosya: yol, adres, data: adresi ya da Buffer (akış yok). Açıklama/spoiler yok sayılır. */
 export class AttachmentBuilder {
     constructor(attachment: string | Uint8Array, data?: { name?: string; description?: string });
@@ -707,9 +735,9 @@ export class BaseInteraction {
     isUserContextMenuCommand(): this is UserContextMenuCommandInteraction; isMessageContextMenuCommand(): this is MessageContextMenuCommandInteraction;
     isAutocomplete(): this is AutocompleteInteraction;
     isMessageComponent(): this is MessageComponentInteraction; isButton(): this is ButtonInteraction;
-    isStringSelectMenu(): this is StringSelectMenuInteraction; isSelectMenu(): this is StringSelectMenuInteraction; isAnySelectMenu(): this is StringSelectMenuInteraction;
-    /** Voxnup'ta yok: her zaman false. */
-    isUserSelectMenu(): false; isRoleSelectMenu(): false; isChannelSelectMenu(): false; isMentionableSelectMenu(): false;
+    isStringSelectMenu(): this is StringSelectMenuInteraction; isSelectMenu(): this is AnySelectMenuInteraction; isAnySelectMenu(): this is AnySelectMenuInteraction;
+    isUserSelectMenu(): this is UserSelectMenuInteraction; isRoleSelectMenu(): this is RoleSelectMenuInteraction;
+    isChannelSelectMenu(): this is ChannelSelectMenuInteraction; isMentionableSelectMenu(): this is MentionableSelectMenuInteraction;
     isModalSubmit(): this is ModalSubmitInteraction;
 }
 export class RepliableInteraction extends BaseInteraction {
@@ -749,6 +777,18 @@ export class MessageComponentInteraction extends RepliableInteraction {
 }
 export class ButtonInteraction extends MessageComponentInteraction { }
 export class StringSelectMenuInteraction extends MessageComponentInteraction { values: string[]; }
+/** Varlık menüsü seçimi: values Discord kimlikleri; nesneler koleksiyonlarda. */
+declare class EntitySelectMenuInteraction extends MessageComponentInteraction {
+    values: Snowflake[];
+    users: Collection<Snowflake, User>; members: Collection<Snowflake, GuildMember>;
+    roles: Collection<Snowflake, Role>; channels: Collection<Snowflake, TextChannel | VoiceChannel>;
+}
+export class UserSelectMenuInteraction extends EntitySelectMenuInteraction { }
+export class RoleSelectMenuInteraction extends EntitySelectMenuInteraction { }
+export class ChannelSelectMenuInteraction extends EntitySelectMenuInteraction { }
+export class MentionableSelectMenuInteraction extends EntitySelectMenuInteraction { }
+export type AnySelectMenuInteraction = StringSelectMenuInteraction | UserSelectMenuInteraction | RoleSelectMenuInteraction
+    | ChannelSelectMenuInteraction | MentionableSelectMenuInteraction;
 export { StringSelectMenuInteraction as SelectMenuInteraction };
 export class ModalSubmitFields {
     fields: Collection<string, { customId: string; type: number; value: string }>;
@@ -763,7 +803,7 @@ export class ModalSubmitInteraction extends RepliableInteraction {
     deferUpdate(o?: { fetchReply?: boolean }): Promise<InteractionResponse>;
 }
 export type Interaction = ChatInputCommandInteraction | UserContextMenuCommandInteraction | MessageContextMenuCommandInteraction
-    | AutocompleteInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+    | AutocompleteInteraction | ButtonInteraction | AnySelectMenuInteraction | ModalSubmitInteraction;
 
 export interface InteractionCollectorOptions {
     filter?: (i: MessageComponentInteraction) => boolean | Promise<boolean>; time?: number; idle?: number; max?: number;

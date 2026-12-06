@@ -16,7 +16,8 @@ const { DiscordFake } = require('./helpers/discord-fake');
 const {
     Client, GatewayIntentBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder,
     ModalBuilder, TextInputBuilder, TextInputStyle, SlashCommandBuilder, ContextMenuCommandBuilder, ApplicationCommandType,
-    ChannelType, PermissionFlagsBits: F, ComponentType,
+    ChannelType, PermissionFlagsBits: F, ComponentType, UserSelectMenuBuilder, RoleSelectMenuBuilder, ChannelSelectMenuBuilder,
+    MentionableSelectMenuBuilder,
 } = Discord;
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'voxnup-discord-v1-'));
@@ -154,6 +155,44 @@ test('v1: seçim menüsü → StringSelectMenuInteraction.values; createMessageC
     assert.deepEqual(it.values, ['a']);
     const d = await server.waitOp('interaction.respond', (x) => x.interaction_id === 'is');
     assert.equal(d.type, 'defer_update');
+});
+
+test('v1: kullanıcı/rol/oda/etiketlenebilir menüleri gönderilir; seçim users/members/roles/channels ile gelir', async (t) => {
+    const got = [];
+    const { server, client } = await setup(t, { before: (c) => c.on('interactionCreate', (it) => { if (it.isAnySelectMenu()) { got.push(it); it.deferUpdate(); } }) });
+    const ch = await client.channels.fetch(client._ids.id('channel', 'r1'));
+    const uid = client._ids.id('user', 'u1');
+    await ch.send({ content: 'Seç', components: [
+        new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId('kim').setMaxValues(2).addDefaultUsers(uid)),
+        new ActionRowBuilder().addComponents(new RoleSelectMenuBuilder().setCustomId('rol')),
+        new ActionRowBuilder().addComponents(new ChannelSelectMenuBuilder().setCustomId('oda').setChannelTypes(ChannelType.GuildText, ChannelType.GuildVoice)),
+        new ActionRowBuilder().addComponents(new MentionableSelectMenuBuilder().setCustomId('etiket').setPlaceholder('Kim ya da rol')),
+    ] });
+    const d = lastReq(server, 'message.create');
+    assert.deepEqual(d.components.map((r) => r.components[0]), [
+        { type: 'user_select', custom_id: 'kim', max_values: 2, default_values: [{ id: 'u1', type: 'user' }] },
+        { type: 'role_select', custom_id: 'rol' },
+        { type: 'room_select', custom_id: 'oda', room_types: ['text', 'voice'] },
+        { type: 'mentionable_select', custom_id: 'etiket', placeholder: 'Kim ya da rol' },
+    ]);
+    server.event('interaction.created', { interaction: interaction({ id: 'iu', type: 'component', component: { custom_id: 'kim', type: 'user_select', values: ['u2'], message_id: 'm9',
+        resolved: { users: { u2: AYSE }, members: { u2: { user: AYSE, nickname: 'Ayşoş', roles: [], joined_at: null, is_owner: false } } } }, message: message({ id: 'm9' }) }) });
+    server.event('interaction.created', { interaction: interaction({ id: 'im', type: 'component', component: { custom_id: 'etiket', type: 'mentionable_select', values: ['role-mod'], message_id: 'm9',
+        resolved: { roles: { 'role-mod': { id: 'role-mod', name: 'Mod', color: '#f00', position: 1, permissions: [], hoist: false, is_everyone: false } } } }, message: message({ id: 'm9' }) }) });
+    server.event('interaction.created', { interaction: interaction({ id: 'io', type: 'component', component: { custom_id: 'oda', type: 'room_select', values: ['r1'], message_id: 'm9',
+        resolved: { rooms: { r1: { id: 'r1', name: 'genel', type: 'text' } } } }, message: message({ id: 'm9' }) }) });
+    for (let i = 0; i < 50 && got.length < 3; i++) await sleep(20);
+    const [u, m, o] = got;
+    assert.equal(u.isUserSelectMenu(), true);
+    assert.equal(u.componentType, ComponentType.UserSelect);
+    assert.deepEqual(u.values, [client._ids.id('user', 'u2')]);
+    assert.equal(u.users.first().username, 'ayse');
+    assert.equal(u.members.first().nickname, 'Ayşoş');
+    assert.equal(m.isMentionableSelectMenu(), true);
+    assert.equal(m.roles.first().name, 'Mod');
+    assert.equal(o.isChannelSelectMenu(), true);
+    assert.equal(o.channels.first().id, client._ids.id('channel', 'r1')); // önbellekteki oda
+    assert.deepEqual(o.values, [o.channels.first().id]);
 });
 
 test('v1: showModal → ModalSubmitInteraction.fields.getTextInputValue; awaitModalSubmit', async (t) => {

@@ -148,6 +148,9 @@ API, Bot Manager SDK'sıyla aynıdır. Tam liste `types/index.d.ts`'te, ayrınt�
   eski sunucuda `VoxApiError` (`code: 'not_supported'`) ile reddeder, geri kalan her şey eskisi gibi çalışır:
   - Düğme ve seçim menüsü: `sendMessage({ content, components: [new ActionRowBuilder().addComponents(new ButtonBuilder()...)] })`,
     `bot.component('oy', ctx => ctx.update(...))` (tam ad, `önek:` ya da RegExp), `ctx.values`, `deferUpdate()`.
+  - Kullanıcı / rol / oda / "kullanıcı ya da rol" menüleri: `UserSelectMenuBuilder`, `RoleSelectMenuBuilder`, `RoomSelectMenuBuilder`,
+    `MentionableSelectMenuBuilder` (listeyi Voxnup doldurur); seçimde `ctx.selectedUsers` / `selectedMembers` / `selectedRoles` / `selectedRooms`.
+    Slash seçeneklerinde `mentionable` ve `attachment` tipleri (`ctx.get()` üye/rol ya da `{ id, filename, size, content_type, url }`).
   - Formlar: `ctx.showModal(new ModalBuilder().setCustomId('f').setTitle('...').addComponents(new TextInputBuilder()...))`,
     `bot.modal('f', ctx => ctx.field('alan'))`.
   - Alt komutlar ve gruplar (`type: 'subcommand' | 'subcommand_group'`, `ctx.subcommand`, `ctx.subcommandGroup`),
@@ -297,9 +300,10 @@ kimliğiyle komut kaydı uyarı verip komutları genel kaydeder.
 | `EmbedBuilder` (gerçek Voxnup embed'i, mesaj başına 10) | ✅ |
 | `files` (yol, adres, Buffer, `AttachmentBuilder`; 10 × 50 MB), `message.attachments` | ✅ akış (stream) ❌ |
 | `ActionRowBuilder`, `ButtonBuilder` (Premium hariç), `StringSelectMenuBuilder`, `ModalBuilder` + `TextInputBuilder`, `message.components` | ✅ v1 |
+| `UserSelectMenuBuilder`, `RoleSelectMenuBuilder`, `ChannelSelectMenuBuilder` (metin/ses/sahne tipleri), `MentionableSelectMenuBuilder`; `users` / `members` / `roles` / `channels` | ✅ v1 |
 | `ButtonInteraction`, `StringSelectMenuInteraction` (`values`), `update` / `deferUpdate`, `showModal`, `awaitModalSubmit`, `ModalSubmitInteraction.fields.getTextInputValue` | ✅ v1 |
 | `createMessageComponentCollector` / `awaitMessageComponent` (mesaj ve oda), `InteractionCollector` | ✅ v1 |
-| Kullanıcı/rol/oda/mentionable seçim menüleri, anketler, çıkartmalar | ❌ |
+| Anketler, çıkartmalar | ❌ |
 | `message.react` | ✅ v1 her emoji (`<:ad:id>` dahil); v0'da ⚠️ emoji biri onunla tepki verdikten sonra |
 | `messages.fetch({ limit, before, after, around })`, `messages.fetch(id)`, `message.fetch()`, `fetchReference` | ✅ en çok 100 |
 | `message.pin` / `unpin`, `messages.fetchPinned` / `fetchPins` | ✅ v1 |

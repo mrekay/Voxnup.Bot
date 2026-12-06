@@ -219,7 +219,8 @@ export interface VoxSlashOption {
     /** Küçük harf (Türkçe dahil), rakam, _ ve -; en çok 32 */
     name: string;
     description?: string;
-    type?: 'string' | 'integer' | 'number' | 'boolean' | 'user' | 'role' | 'room';
+    /** mentionable: üye ya da rol; attachment: dosya (ctx.get → { id, filename, size, content_type, url }) — Bot API v1 */
+    type?: 'string' | 'integer' | 'number' | 'boolean' | 'user' | 'role' | 'room' | 'mentionable' | 'attachment';
     required?: boolean;
     /** string/integer/number için seçim listesi (en çok 25) */
     choices?: Array<{ name: string; value: string | number }>;
@@ -467,7 +468,30 @@ export type VoxModalLike = VoxModal | { toJSON(): VoxModal };
 
 export declare const ButtonStyle: { Primary: 'primary'; Secondary: 'secondary'; Success: 'success'; Danger: 'danger'; Link: 'link' };
 export declare const TextInputStyle: { Short: 'short'; Paragraph: 'paragraph' };
-export declare const ComponentType: { ActionRow: 'action_row'; Button: 'button'; StringSelect: 'string_select'; TextInput: 'text_input' };
+export declare const ComponentType: {
+    ActionRow: 'action_row'; Button: 'button'; StringSelect: 'string_select'; TextInput: 'text_input';
+    UserSelect: 'user_select'; RoleSelect: 'role_select'; RoomSelect: 'room_select'; MentionableSelect: 'mentionable_select';
+};
+/** Varlık seçim menüsü: seçenekleri istemci sunucudan alır (kullanıcı / rol / oda / üye + rol). Satırda tek başına durur. */
+export interface VoxEntitySelect {
+    type: 'user_select' | 'role_select' | 'room_select' | 'mentionable_select';
+    custom_id: string; placeholder?: string; min_values?: number; max_values?: number; disabled?: boolean;
+    default_values?: Array<{ id: string; type: 'user' | 'role' | 'room' }>;
+    /** Yalnız room_select: 'text', 'voice', 'stage'... */
+    room_types?: string[];
+}
+declare class EntitySelectMenuBuilderBase {
+    data: VoxEntitySelect;
+    setCustomId(id: string): this; setPlaceholder(text: string): this; setMinValues(n: number): this; setMaxValues(n: number): this; setDisabled(disabled?: boolean): this;
+    setDefaultValues(list: Array<{ id: string; type: 'user' | 'role' | 'room' }>): this;
+    toJSON(): VoxEntitySelect;
+}
+export declare class UserSelectMenuBuilder extends EntitySelectMenuBuilderBase { constructor(data?: Partial<VoxEntitySelect>); addDefaultUsers(...ids: Array<string | string[]>): this; }
+export declare class RoleSelectMenuBuilder extends EntitySelectMenuBuilderBase { constructor(data?: Partial<VoxEntitySelect>); addDefaultRoles(...ids: Array<string | string[]>): this; }
+export declare class RoomSelectMenuBuilder extends EntitySelectMenuBuilderBase { constructor(data?: Partial<VoxEntitySelect>); addDefaultRooms(...ids: Array<string | string[]>): this; setRoomTypes(...types: Array<string | string[]>): this; }
+export declare class MentionableSelectMenuBuilder extends EntitySelectMenuBuilderBase {
+    constructor(data?: Partial<VoxEntitySelect>); addDefaultUsers(...ids: Array<string | string[]>): this; addDefaultRoles(...ids: Array<string | string[]>): this;
+}
 export declare class ButtonBuilder {
     constructor(data?: Partial<VoxButton>);
     data: VoxButton;
@@ -513,8 +537,10 @@ export interface VoxInteractionContext extends VoxCommandContext {
     subcommandGroup: string | null;
     /** Düğme / menü / form custom_id */
     customId: string | null;
-    /** Seçim menüsünde seçilenler */
+    /** Seçim menüsünde seçilenler (varlık menülerinde kimlikler) */
     values: string[];
+    /** Varlık menüsünde seçilen kullanıcılar / üyeler / roller / odalar */
+    selectedUsers: VoxUser[]; selectedMembers: any[]; selectedRoles: any[]; selectedRooms: any[];
     component: { customId: string; type: string; values: string[]; messageKey: string } | null;
     messageKey: string | null;
     /** Form alanları { custom_id: metin } */

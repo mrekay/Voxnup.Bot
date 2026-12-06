@@ -143,6 +143,39 @@ test('eşleşmeyen bileşen onComponent / on("component")a düşer; işleyici yo
     });
 });
 
+test('varlık menüleri (user/role/room/mentionable_select) satırda tek; seçim selectedUsers/Roles/Rooms; mentionable ve attachment seçenekleri', async () => {
+    await withBot(async (bot, server) => {
+        const { UserSelectMenuBuilder, RoomSelectMenuBuilder } = require('../lib');
+        await bot.sendMessage({ content: 'Seç', components: [
+            new UserSelectMenuBuilder().setCustomId('kim').setMaxValues(2).addDefaultUsers('u1'),
+            new RoomSelectMenuBuilder().setCustomId('oda').setRoomTypes('text', 'voice'),
+        ] }, 'r1');
+        const req = server.requests.filter((r) => r.action === 'message.create').pop();
+        assert.deepEqual(req.data.components, [
+            { type: 'action_row', components: [{ type: 'user_select', custom_id: 'kim', max_values: 2, default_values: [{ id: 'u1', type: 'user' }] }] },
+            { type: 'action_row', components: [{ type: 'room_select', custom_id: 'oda', room_types: ['text', 'voice'] }] },
+        ]);
+        const seen = nextEvent(bot, 'component');
+        server.event('interaction.created', { interaction: interaction({ id: 'i8', type: 'component', component: { custom_id: 'kim', type: 'user_select', values: ['u2', 'role-x'], message_id: 'm5',
+            resolved: { users: { u2: { id: 'u2', username: 'ayse', nickname: 'Ayşe', avatar_url: null, is_bot: false, webhook_id: null } }, roles: { 'role-x': { id: 'role-x', name: 'X', color: '', position: 1, permissions: [], hoist: false, is_everyone: false } } } } }) });
+        const ctx = await seen;
+        assert.deepEqual(ctx.values, ['u2', 'role-x']);
+        assert.equal(ctx.selectedUsers[0].username, 'ayse');
+        assert.equal(ctx.selectedRoles[0].name, 'X');
+
+        server.event('interaction.created', { interaction: interaction({ id: 'i9', type: 'command', command: { id: 'c1', name: 'dosya', type: 'chat', options: [
+            { name: 'kim', type: 'mentionable', value: 'role-x' }, { name: 'ek', type: 'attachment', value: 'f1' }],
+            resolved: { roles: { 'role-x': { id: 'role-x', name: 'X' } }, attachments: { f1: { id: 'f1', filename: 'a.png', size: 3, content_type: 'image/png', url: 'https://cdn/a.png' } } } } }) });
+        const rep = await server.waitOp('interaction.respond', (d) => d.interaction_id === 'i9');
+        assert.equal(rep.data.content, 'X a.png');
+    }, {
+        before: (bot) => {
+            bot.command('dosya', { description: 'Dosya', options: [{ name: 'kim', type: 'mentionable', description: 'Kim' }, { name: 'ek', type: 'attachment', description: 'Ek' }] },
+                (ctx) => ctx.reply(ctx.get('kim').name + ' ' + ctx.get('ek').filename));
+        },
+    });
+});
+
 test('alt komutlar: tanım iç içe command.set; çağrıda ctx.subcommandGroup / subcommand / options', async () => {
     await withBot(async (bot, server) => {
         const reg = await server.waitOp('command.set');
