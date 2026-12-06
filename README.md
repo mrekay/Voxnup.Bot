@@ -97,7 +97,7 @@ Kurucuya ya da `login()`'e verilir. Hepsi isteğe bağlı.
 | `voice` | | Bot sesi: `{ stunServers, ffmpegPath, blockPrivateNetworks, sandbox, driver }` (aşağıda) |
 | `handleSignals` | `true` | Ctrl+C / SIGTERM'de botları düzgün kapatır |
 | `slashSync`, `autoDefer` | | SDK'daki anlamıyla |
-| `protocol` | `auto` | `auto`: Bot API v1 (sunucu desteklemiyorsa 5 sn sonra eski protokol); `v0`: hep eski protokol |
+| `protocol` | `auto` | `auto`: Bot API v1 (sunucu desteklemiyorsa 5 sn sonra eski protokol; bir kez v1 konuşan bot eski protokole hiç inmez, kopunca yine v1'le bağlanır); `v0`: hep eski protokol |
 | `intents`, `locale` | sunucu varsayılanı + `typing`, `tr` | Bot API v1: gelecek olay grupları, hata metinlerinin dili |
 | `helloTimeoutMs`, `denyOps` | 5000, `[]` | v1 el sıkışma bekleme süresi; sunucu ilan etse de yasak v1 işlemleri |
 

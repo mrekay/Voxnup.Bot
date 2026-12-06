@@ -124,9 +124,17 @@ class FakeVoxnup extends EventEmitter {
             ws.userAgent = req.headers['user-agent'];
             this.clients.add(ws);
             ws.on('close', () => this.clients.delete(ws));
-            ws.on('message', (data) => this._onFrame(ws, data.toString('utf8')));
-            ws.send('{"status":"success","message":"Welcome to the Voxnup.."}');
-            ws.send(JSON.stringify({ operation: 'user_data', data: { uid: BOT_KEY, id: BOT_KEY, nickname: 'Zar', username: 'zarbot' } }));
+            // authDelayMs: kimlik doğrulaması (DB) bu kadar sürer; o arada gelen kare eski sunucudaki gibi düşer.
+            const authDelay = this.authDelayMs || 0;
+            ws.authed = !authDelay;
+            ws.on('message', (data) => { if (ws.authed) this._onFrame(ws, data.toString('utf8')); else this.droppedBeforeAuth = (this.droppedBeforeAuth || 0) + 1; });
+            const greet = () => {
+                if (ws.readyState !== 1) return;
+                ws.authed = true;
+                ws.send('{"status":"success","message":"Welcome to the Voxnup.."}');
+                ws.send(JSON.stringify({ operation: 'user_data', data: { uid: BOT_KEY, id: BOT_KEY, nickname: 'Zar', username: 'zarbot' } }));
+            };
+            if (authDelay) setTimeout(greet, authDelay); else greet();
             this.emit('connection', ws);
         });
     }

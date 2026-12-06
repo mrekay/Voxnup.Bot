@@ -364,6 +364,72 @@ test('resume: hello {resume} ile oturum sürer, kaçan olaylar özgün seq ile g
     }, { before: (bot) => { bot.on('ready', () => readies++); bot.on('message', (t) => texts.push(t)); } });
 });
 
+test('hello karşılamadan (user_data) sonra gider: doğrulamadan önce gelen kareyi atan sunucuda ilk bağlantı ve resume v1', async () => {
+    const texts = [];
+    const started = Date.now();
+    await withBot(async (bot, server) => {
+        assert.equal(bot.apiVersion, 1);
+        assert.ok(Date.now() - started < 2500, 'hello zaman aşımı beklenmedi');
+        assert.equal(server.droppedBeforeAuth || 0, 0, 'hello doğrulamadan önce gitmedi');
+        const recon = nextEvent(bot, 'reconnected', 4000);
+        const since = server.mark();
+        server.dropAll();
+        server.event('message.created', { message: message({ id: 'm31', content: 'koptuğunda' }) });
+        const info = await recon;
+        assert.equal(info.protocol, 1);
+        const hello = await server.waitOp('hello', null, 3000, since);
+        assert.equal(hello.resume.session_id, 'sess1');
+        await delay(50);
+        assert.deepEqual(texts, ['koptuğunda']);
+        assert.equal(bot.apiInfo.sessionId, 'sess1');
+        assert.equal(server.droppedBeforeAuth || 0, 0);
+    }, { setup: (s) => { s.authDelayMs = 120; }, before: (bot) => bot.on('message', (t) => texts.push(t)) });
+});
+
+test('v1 konuşmuş bot v0\'a düşmez: resume hello yanıtsız ya da hatalıysa resume\'suz yeni hello, v1 sürer', async () => {
+    const recons = [];
+    await withBot(async (bot, server) => {
+        assert.equal(bot.apiVersion, 1);
+        const v0Frames = () => server.actions.filter((a) => a.action !== 'hello' && a.action.indexOf('.') < 0);
+        const before = v0Frames().length;
+
+        // 1) Devam hello'su yanıtsız (canlı hatadaki gibi): süre dolunca yeni oturum.
+        server.helloFilter = (d) => (d.resume ? 'ignore' : null);
+        let since = server.mark();
+        server.dropAll();
+        let fresh = await server.waitOp('hello', (d) => !d.resume, 3000, since);
+        assert.equal(fresh.resume, undefined);
+        await delay(100);
+        assert.equal(bot.apiVersion, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess2');
+
+        // 2) Devam hello'su hata dönerse de: yeni hello.
+        server.helloFilter = (d) => (d.resume ? 'error' : null);
+        since = server.mark();
+        server.dropAll();
+        fresh = await server.waitOp('hello', (d) => !d.resume, 3000, since);
+        await delay(100);
+        assert.equal(bot.apiVersion, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess3');
+
+        // 3) Sunucu bir süre hiç yanıt vermez: denemeler sürer, v0'a inilmez; yanıt gelince v1.
+        server.helloFilter = () => 'ignore';
+        since = server.mark();
+        server.dropAll();
+        await delay(700);
+        const tries = server.requests.filter((r) => r.action === 'hello' && r.seq >= since).length;
+        assert.ok(tries >= 2, 'hello yeniden denendi (' + tries + ')');
+        server.helloFilter = null;
+        await server.waitOp('hello', (d) => !d.resume, 3000, server.mark());
+        await delay(100);
+        assert.equal(bot.apiVersion, 1);
+        assert.equal(bot.apiInfo.sessionId, 'sess4');
+
+        assert.equal(v0Frames().length, before, 'v0 karesi (msg_send, app_commands_set…) gitmedi');
+        assert.ok(recons.length >= 3 && recons.every((r) => r.protocol === 1), JSON.stringify(recons));
+    }, { bot: { helloTimeoutMs: 150 }, before: (bot) => bot.on('reconnected', (i) => recons.push(i)) });
+});
+
 test('v0 düşüş: sunucu hello\'yu yok sayarsa süre dolunca v0 (msg_send), bileşen açık hatayla reddedilir', async () => {
     await withBot(async (bot, server) => {
         assert.equal(bot.apiVersion, 0);

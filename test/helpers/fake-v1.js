@@ -55,6 +55,7 @@ class FakeV1 extends FakeVoxnup {
         this.sessionSeq1 = 0;
         this.seq = 0;
         this.resumeMode = 'ok';    // 'ok' | 'fail' (fail: ready.invalid_session)
+        this.helloFilter = null;   // (data) => 'ignore' | 'error' | null
         this.buffer = [];          // oturum olay tamponu
         this.requests = [];        // { op, data, reqId, raw }
         this.attachmentUploads = [];
@@ -128,6 +129,10 @@ class FakeV1 extends FakeVoxnup {
             ? { operation: 'result', req_id: env.req_id || null, ok: true, data: payload }
             : { operation: 'result', req_id: env.req_id || null, ok: false, error: payload }));
         if (action === 'hello') {
+            // helloFilter(data) → 'ignore' (yanıt yok) | 'error' (ok:false) | başka: normal.
+            const f = this.helloFilter ? this.helloFilter(data) : null;
+            if (f === 'ignore') { this.emit('action', entry); return; }
+            if (f === 'error') { result(false, { code: 'internal_error', message: 'sahte hata' }); this.emit('action', entry); return; }
             ws.botApi = true;
             const r = data.resume;
             if (r && this.resumeMode === 'ok' && r.session_id === 'sess' + this.sessionSeq1 && r.seq <= this.seq) {

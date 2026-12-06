@@ -77,12 +77,16 @@ C# `AllowedActions` listesinde bu işlemler henüz yok: orada `__h_send` false d
 
 ### Bot API v1 (SDK içinde)
 
-`connected`'da SDK `hello {bot_api:1, intents, locale, library, req_id}` gönderir (`this.protocol = 'v0'` göndermez).
+`connected`'dan sonra sunucunun karşılaması (`user_data`, kimlik doğrulandı) beklenir, ardından SDK `hello {bot_api:1, intents,
+locale, library, req_id}` gönderir (`this.protocol = 'v0'` göndermez; karşılama 2 sn'de gelmezse yine gönderilir). Eski
+sunucular kimlik doğrulanmadan gelen kareyi sessizce atıyordu: hello'yu hemen yollamak 5 sn bekleyip v0'a düşürüyordu.
 Önceki oturumun ready'si `features`'ta `resume` ilan ettiyse hello'ya `resume {session_id, seq}` eklenir (ops.md §15):
 sonuç `{resumed:true}` ise kaçan olaylar özgün seq'leriyle ve `resumed` olayı gelir, önbellek korunur; değilse sunucu
 yeni oturum açar (`ready.invalid_session.reason`), önbellek baştan kurulur. Hata dönmez. Durum: `negotiating` →
 `v1` (hello sonucu `bot_api:1`) ya da `v0` (hata zarfı `{status:'error', action:'hello'}`, `ok:false` ya da
-`helloTimeoutMs`/5 sn yanıtsız). Hazır olmak artık `user_data` değil, protokolün belli olmasıdır (`connectionReady`;
+`helloTimeoutMs`/5 sn yanıtsız). Bot bir kez v1 oturumu kurduysa (`proto.everV1`) v0'a hiç geçilmez: yanıtsız ya da
+hatalı hello'da (devam hello'su dahil) önbellek bırakılır, `resume`'suz yeni hello gönderilir (`retryHello`: ilk deneme
+hemen, sonra 1, 2, 4… en çok 30 sn bekleyerek). Hazır olmak artık `user_data` değil, protokolün belli olmasıdır (`connectionReady`;
 v0'da bekletilen `user_data` ile, v1'de hello sonucuyla). Müzakere sürerken çağrılan yöntemler (`onProto`) bekler.
 
 - İstek: `request(op, data)` → `__h_send(op, JSON{...data, req_id:'r<n>'})`; host'lar v1 adlarında (`hello`,
